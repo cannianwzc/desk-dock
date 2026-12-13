@@ -1,0 +1,470 @@
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::Arc;
+
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+use crate::models::dock::DockTheme;
+use crate::services::dock::geometry::{WindowRect, WorkArea};
+
+pub const MAIN_WINDOW_LABEL: &str = "main";
+
+/// Encodes a Rust string slice into a null-terminated UTF-16 buffer for Win32 `*W` APIs.
+#[cfg(windows)]
+pub fn to_wide_null(s: &str) -> Vec<u16> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    OsStr::new(s).encode_wide().chain(Some(0)).collect()
+}
+
+/// RAII COM STA initializer for worker threads invoking Shell APIs (`SHGetFileInfoW`,
+/// `SHOpenFolderAndSelectItems`, etc.).
+#[cfg(windows)]
+pub struct ComGuard(bool);
+
+#[cfg(windows)]
+impl ComGuard {
+    pub fn init_sta() -> Self {
+        use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+        let hr = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+        Self(hr >= 0)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe {
+                windows_sys::Win32::System::Com::CoUninitialize();
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn last_os_error() -> u32 {
+    unsafe { windows_sys::Win32::Foundation::GetLastError() }
+}
+
+/// Shared shell-level tracker for the most recent external (non-DeskDock) foreground window.
+/// Reusable by clipboard paste, future snippets, quick-launcher, or AI composer modules.
+#[derive(Clone, Default)]
+pub struct ForegroundWindowTracker {
+    last_external_hwnd: Arc<AtomicIsize>,
+}
+
+impl ForegroundWindowTracker {
+    pub fn seed_from_current(&self, app: &AppHandle) {
+        if let Some(fg) = get_external_foreground_hwnd(app) {
+            self.last_external_hwnd.store(fg, Ordering::Relaxed);
+        }
+    }
+
+    pub fn record_external(&self, hwnd: isize) {
+        if hwnd != 0 {
+            self.last_external_hwnd.store(hwnd, Ordering::Relaxed);
+        }
+    }
+
+    pub fn last_hwnd(&self) -> isize {
+        self.last_external_hwnd.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(windows)]
+pub fn get_own_hwnd(app: &AppHandle) -> windows_sys::Win32::Foundation::HWND {
+    app.get_webview_window(MAIN_WINDOW_LABEL)
+        .and_then(|w| w.hwnd().ok())
+        .map_or(std::ptr::null_mut(), |h| h.0)
+}
+
+#[cfg(windows)]
+pub fn get_external_foreground_hwnd(app: &AppHandle) -> Option<isize> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    let own = get_own_hwnd(app);
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.is_null() || fg == own {
+        None
+    } else {
+        Some(fg as isize)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn get_external_foreground_hwnd(_app: &AppHandle) -> Option<isize> {
+    None
+}
+
+#[cfg(windows)]
+pub fn get_primary_work_area() -> WorkArea {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA};
+
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1040,
+    };
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut rect).cast(), 0) };
+    if ok != 0 {
+        WorkArea {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        }
+    } else {
+        tracing::warn!(
+            os_error = last_os_error(),
+            "SPI_GETWORKAREA failed, using fallback"
+        );
+        WorkArea::fallback()
+    }
+}
+
+#[cfg(windows)]
+pub fn get_work_area_for_window(window: &WebviewWindow) -> WorkArea {
+    use std::mem::size_of;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            let hmon = MonitorFromWindow(hwnd.0, MONITOR_DEFAULTTONEAREST);
+            if !hmon.is_null() {
+                let mut info: MONITORINFO = std::mem::zeroed();
+                info.cbSize = size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(hmon, &raw mut info) != 0 {
+                    return WorkArea {
+                        left: info.rcWork.left,
+                        top: info.rcWork.top,
+                        right: info.rcWork.right,
+                        bottom: info.rcWork.bottom,
+                    };
+                }
+            }
+        }
+    }
+
+    get_primary_work_area()
+}
+
+#[cfg(not(windows))]
+pub fn get_work_area_for_window(_window: &WebviewWindow) -> WorkArea {
+    WorkArea::fallback()
+}
+
+#[cfg(windows)]
+pub fn get_cursor_pos() -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    let mut pt = POINT { x: 0, y: 0 };
+    let ok = unsafe { GetCursorPos(&raw mut pt) };
+    if ok != 0 {
+        Some((pt.x, pt.y))
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+pub fn get_cursor_pos() -> Option<(i32, i32)> {
+    None
+}
+
+/// Checks whether the user's primary mouse button is held, respecting `SM_SWAPBUTTON`
+/// for left-handed mouse configurations.
+#[cfg(windows)]
+pub fn is_primary_mouse_down() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+
+    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    let vk = if swapped { VK_RBUTTON } else { VK_LBUTTON };
+    let state = unsafe { GetAsyncKeyState(i32::from(vk)) };
+    (state as u16 & 0x8000) != 0
+}
+
+#[cfg(not(windows))]
+pub fn is_primary_mouse_down() -> bool {
+    false
+}
+
+/// Returns true when the main window owns an active visible popup (e.g. native file picker dialog).
+#[cfg(windows)]
+pub fn has_active_owned_popup(window: &WebviewWindow) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetLastActivePopup, IsWindowVisible};
+
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    unsafe {
+        let popup = GetLastActivePopup(hwnd.0);
+        !popup.is_null() && popup != hwnd.0 && IsWindowVisible(popup) != 0
+    }
+}
+
+#[cfg(not(windows))]
+pub fn has_active_owned_popup(_window: &WebviewWindow) -> bool {
+    false
+}
+
+#[cfg(windows)]
+pub fn get_window_rect(window: &WebviewWindow) -> Option<WindowRect> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+
+    let hwnd = window.hwnd().ok()?;
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let ok = unsafe { GetWindowRect(hwnd.0, &raw mut rect) };
+    if ok != 0 {
+        Some(WindowRect {
+            x: rect.left,
+            y: rect.top,
+            w: (rect.right - rect.left).max(1),
+            h: (rect.bottom - rect.top).max(1),
+        })
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+pub fn get_window_rect(_window: &WebviewWindow) -> Option<WindowRect> {
+    None
+}
+
+#[cfg(windows)]
+pub fn apply_tool_window_style(window: &WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+    };
+
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            // Strip WS_SYSMENU / min / max so Windows DWM never paints a ghost tool-window `[x]` button.
+            let style = GetWindowLongW(hwnd.0, GWL_STYLE);
+            let next_style = style & !((WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX) as i32);
+            if next_style != style {
+                SetWindowLongW(hwnd.0, GWL_STYLE, next_style);
+            }
+
+            let ex_style = GetWindowLongW(hwnd.0, GWL_EXSTYLE);
+            let next_ex = (ex_style | (WS_EX_TOOLWINDOW as i32) | (WS_EX_NOACTIVATE as i32))
+                & !(WS_EX_APPWINDOW as i32);
+            if next_ex != ex_style {
+                SetWindowLongW(hwnd.0, GWL_EXSTYLE, next_ex);
+            }
+
+            SetWindowPos(
+                hwnd.0,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_tool_window_style(_window: &WebviewWindow) {}
+
+/// Toggles `WS_EX_NOACTIVATE` serialized on the main UI thread to prevent cross-thread
+/// `GetWindowLongW`/`SetWindowLongW` races.
+pub fn set_window_focusable_on_main_thread(app: &AppHandle, focusable: bool) {
+    set_labeled_window_focusable_on_main_thread(app, MAIN_WINDOW_LABEL, focusable);
+}
+
+pub fn set_labeled_window_focusable_on_main_thread(app: &AppHandle, label: &str, focusable: bool) {
+    let app_clone = app.clone();
+    let target_label = label.to_string();
+    if let Err(err) = app.run_on_main_thread(move || {
+        if let Some(window) = app_clone.get_webview_window(&target_label) {
+            set_window_focusable(&window, focusable);
+        }
+    }) {
+        tracing::warn!(error = %err, label, focusable, "Failed to dispatch set_window_focusable on main thread");
+    }
+}
+
+#[cfg(windows)]
+fn set_window_focusable(window: &WebviewWindow, focusable: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetForegroundWindow, SetWindowLongW, GWL_EXSTYLE, WS_EX_NOACTIVATE,
+    };
+
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            let style = GetWindowLongW(hwnd.0, GWL_EXSTYLE);
+            let next_style = if focusable {
+                style & !(WS_EX_NOACTIVATE as i32)
+            } else {
+                style | (WS_EX_NOACTIVATE as i32)
+            };
+            if next_style != style {
+                SetWindowLongW(hwnd.0, GWL_EXSTYLE, next_style);
+            }
+            if focusable {
+                let _ = SetForegroundWindow(hwnd.0);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn set_window_focusable(_window: &WebviewWindow, _focusable: bool) {}
+
+#[cfg(windows)]
+pub fn apply_window_appearance(window: &WebviewWindow, theme: DockTheme) -> bool {
+    use std::mem::size_of;
+
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows_sys::Win32::UI::Controls::MARGINS;
+
+    const DWMSBT_TRANSIENTWINDOW: i32 = 3;
+    const DWMSBT_MAINWINDOW: i32 = 2;
+
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let raw_hwnd = hwnd.0;
+
+    apply_window_theme(window, theme);
+
+    unsafe {
+        let margins = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(raw_hwnd, &raw const margins);
+
+        let corner = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            raw_hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const corner).cast(),
+            size_of::<i32>() as u32,
+        );
+
+        let acrylic = DWMSBT_TRANSIENTWINDOW;
+        if DwmSetWindowAttribute(
+            raw_hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE as u32,
+            (&raw const acrylic).cast(),
+            size_of::<i32>() as u32,
+        ) == 0
+        {
+            return true;
+        }
+
+        let mica = DWMSBT_MAINWINDOW;
+        DwmSetWindowAttribute(
+            raw_hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE as u32,
+            (&raw const mica).cast(),
+            size_of::<i32>() as u32,
+        ) == 0
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_window_appearance(_window: &WebviewWindow, _theme: DockTheme) -> bool {
+    false
+}
+
+#[cfg(windows)]
+pub fn apply_window_theme(window: &WebviewWindow, theme: DockTheme) {
+    use std::mem::size_of;
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+
+    if let Ok(hwnd) = window.hwnd() {
+        let dark: i32 = i32::from(matches!(theme, DockTheme::Dark));
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd.0,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&raw const dark).cast(),
+                size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_window_theme(_window: &WebviewWindow, _theme: DockTheme) {}
+
+#[cfg(windows)]
+pub fn apply_widget_window_layer(window: &WebviewWindow, topmost: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_BOTTOM, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    };
+
+    if let Ok(hwnd) = window.hwnd() {
+        let insert_after = if topmost { HWND_TOPMOST } else { HWND_BOTTOM };
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd.0,
+                insert_after,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_widget_window_layer(window: &WebviewWindow, topmost: bool) {
+    let _ = window.set_always_on_top(topmost);
+}
+
+#[cfg(windows)]
+pub fn set_window_bounds(window: &WebviewWindow, rect: WindowRect) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            let ok = SetWindowPos(
+                hwnd.0,
+                std::ptr::null_mut(),
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            if ok == 0 {
+                tracing::warn!(os_error = last_os_error(), ?rect, "SetWindowPos failed");
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_window_bounds(window: &WebviewWindow, rect: WindowRect) {
+    let _ = window.set_position(tauri::PhysicalPosition::new(rect.x, rect.y));
+    let _ = window.set_size(tauri::PhysicalSize::new(rect.w as u32, rect.h as u32));
+}
