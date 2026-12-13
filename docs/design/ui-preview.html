@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DeskDock UI 概念设计图对比（全新去边框悬浮岛方案 E / F）</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 32px;
+        font-family: 'Segoe UI Variable', 'Microsoft YaHei UI', system-ui, sans-serif;
+        background: #0f1117;
+        color: #f1f5f9;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 24px;
+        font-weight: 600;
+      }
+      p.sub {
+        margin: 0 0 28px;
+        color: #94a3b8;
+        font-size: 14px;
+      }
+      h2 {
+        margin: 32px 0 16px;
+        font-size: 16px;
+        color: #cbd5e1;
+        font-weight: 600;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(560px, 1fr));
+        gap: 24px;
+      }
+      .card {
+        background: #171a22;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 18px;
+        overflow: hidden;
+        transition:
+          transform 0.2s ease,
+          border-color 0.2s ease;
+      }
+      .card:hover {
+        transform: translateY(-2px);
+        border-color: rgba(251, 191, 36, 0.45);
+      }
+      .card.featured {
+        border-color: rgba(251, 191, 36, 0.55);
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+      }
+      .meta {
+        padding: 16px 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      }
+      .title {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .badge {
+        font-size: 12px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(251, 191, 36, 0.16);
+        color: #fcd34d;
+      }
+      .badge.muted {
+        background: rgba(148, 163, 184, 0.14);
+        color: #94a3b8;
+      }
+      .desc {
+        padding: 10px 20px 14px;
+        font-size: 13px;
+        color: #94a3b8;
+        line-height: 1.6;
+      }
+      img {
+        width: 100%;
+        display: block;
+        cursor: zoom-in;
+      }
+      .lightbox {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.9);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        z-index: 100;
+        cursor: zoom-out;
+      }
+      .lightbox.open {
+        display: flex;
+      }
+      .lightbox img {
+        max-width: 96vw;
+        max-height: 94vh;
+        width: auto;
+        border-radius: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>DeskDock 全新去边框悬浮岛屿设计（点击图片可全屏放大）</h1>
+    <p class="sub">
+      彻底取消传统大矩形外框——每个胶囊、纸胶带标签、实体文具/像素卡片与底部积木 Dock
+      都独立悬浮在真实桌面壁纸之上。
+    </p>
+
+    <div class="grid">
+      <div class="card featured">
+        <div class="meta">
+          <span class="title">方案 E · 去边框「治愈手账文具悬浮岛簇」</span>
+          <span class="badge">NEW · 温暖治愈</span>
+        </div>
+        <div class="desc">
+          零外框独立悬浮：纸胶带撕边标签、带回形针的文件夹、拍立得图片缩略图、牛皮纸信封
+          PDF、缝线杯垫式拖放区、底部带打盹橘猫的积木胶囊 + 边缘布艺书签收起态。
+        </div>
+        <img src="./ui-concept-e-cozy-islands.jpg" alt="方案 E" onclick="openZoom(this.src)" />
+      </div>
+
+      <div class="card featured">
+        <div class="meta">
+          <span class="title">方案 F · 去边框「微像素手作悬浮工坊」</span>
+          <span class="badge">NEW · 精致像素</span>
+        </div>
+        <div class="desc">
+          零外框独立悬浮：像素咖啡台灯搜索胶囊、琥珀微光分组标签、精致高精像素卡片（像素文件夹/卷轴/图片画框/竹编丢进抽屉筐）+
+          底部木质抽屉像素 Dock。
+        </div>
+        <img src="./ui-concept-f-pixel-islands.jpg" alt="方案 F" onclick="openZoom(this.src)" />
+      </div>
+    </div>
+
+    <h2>历史参考方案（C / D）</h2>
+    <div class="grid">
+      <div class="card">
+        <div class="meta">
+          <span class="title">方案 C · 宽幅 Bento 便当盒 + 自定义背景图</span>
+          <span class="badge muted">历史参考</span>
+        </div>
+        <img src="./ui-concept-c-bento-custom-bg.jpg" alt="方案 C" onclick="openZoom(this.src)" />
+      </div>
+
+      <div class="card">
+        <div class="meta">
+          <span class="title">方案 D · 紧凑悬浮灵动岛 + 底部微型 Dock</span>
+          <span class="badge muted">历史参考</span>
+        </div>
+        <img src="./ui-concept-d-floating-island.jpg" alt="方案 D" onclick="openZoom(this.src)" />
+      </div>
+    </div>
+
+    <div id="lightbox" class="lightbox" onclick="this.classList.remove('open')">
+      <img id="zoomImg" src="" alt="放大预览" />
+    </div>
+
+    <script>
+      function openZoom(src) {
+        document.getElementById('zoomImg').src = src;
+        document.getElementById('lightbox').classList.add('open');
+      }
+    </script>
+  </body>
+</html>
