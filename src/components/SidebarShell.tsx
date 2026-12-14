@@ -3,9 +3,16 @@ import { type MouseEvent, type ReactNode } from 'react';
 
 import { DockBackgroundLayer } from '@/components/DockBackgroundLayer';
 import { ModuleRail } from '@/components/ModuleRail';
+import { ResizeHandles } from '@/components/ResizeHandles';
 import { ToastOverlay } from '@/components/ToastOverlay';
-import type { DockEdge, DockTheme, ShellOverlay } from '@/types/dock';
+import type { DockEdge, DockTheme, ResizeDirection, ShellOverlay } from '@/types/dock';
 import type { DockModuleDefinition } from '@/types/module';
+
+const DOCK_RESIZE_DIRECTIONS: Record<DockEdge, readonly ResizeDirection[]> = {
+  right: ['w', 'n', 's', 'nw', 'sw'],
+  left: ['e', 'n', 's', 'ne', 'se'],
+  top: ['s', 'w', 'e', 'sw', 'se'],
+};
 
 interface SidebarShellProps {
   expanded: boolean;
@@ -20,6 +27,9 @@ interface SidebarShellProps {
   onTogglePin: () => void;
   onToggleTheme: () => void;
   onBeginDrag: () => void;
+  onBeginResize: (direction: ResizeDirection) => void;
+  onUpdateResize: () => void;
+  onEndResize: () => void;
   onAcquireDragLock: () => () => void;
   onSelectModule: (id: string) => void;
   onReorderModules: (fromId: string, toId: string) => void;
@@ -41,6 +51,9 @@ export function SidebarShell({
   onTogglePin,
   onToggleTheme,
   onBeginDrag,
+  onBeginResize,
+  onUpdateResize,
+  onEndResize,
   onAcquireDragLock,
   onSelectModule,
   onReorderModules,
@@ -186,6 +199,16 @@ export function SidebarShell({
             <ToastOverlay />
           </div>
         </div>
+
+        {expanded ? (
+          <ResizeHandles
+            directions={DOCK_RESIZE_DIRECTIONS[edge]}
+            onBeginResize={onBeginResize}
+            onUpdateResize={onUpdateResize}
+            onEndResize={onEndResize}
+            cornerHint={edge === 'right' ? 'sw' : 'se'}
+          />
+        ) : null}
       </main>
     </div>
   );

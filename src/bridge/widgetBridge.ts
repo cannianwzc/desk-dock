@@ -1,5 +1,6 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
+import type { ResizeDirection } from '@/types/dock';
 import type { DesktopWidgetState, WidgetId, WidgetLayer } from '@/types/widget';
 import { invokeBridge, isTauriRuntime } from './runtime';
 
@@ -11,7 +12,7 @@ const PREVIEW_DEFAULTS: DesktopWidgetState[] = [
     widgetId: 'clock',
     open: false,
     layer: 'desktop',
-    opacity: 0.92,
+    opacity: 0.18,
     x: null,
     y: null,
     width: 264,
@@ -21,7 +22,7 @@ const PREVIEW_DEFAULTS: DesktopWidgetState[] = [
     widgetId: 'todos',
     open: false,
     layer: 'desktop',
-    opacity: 0.92,
+    opacity: 0.18,
     x: null,
     y: null,
     width: 304,
@@ -31,7 +32,7 @@ const PREVIEW_DEFAULTS: DesktopWidgetState[] = [
     widgetId: 'launcher',
     open: false,
     layer: 'desktop',
-    opacity: 0.92,
+    opacity: 0.18,
     x: null,
     y: null,
     width: 304,
@@ -41,7 +42,7 @@ const PREVIEW_DEFAULTS: DesktopWidgetState[] = [
     widgetId: 'clipboard',
     open: false,
     layer: 'desktop',
-    opacity: 0.92,
+    opacity: 0.18,
     x: null,
     y: null,
     width: 304,
@@ -51,7 +52,7 @@ const PREVIEW_DEFAULTS: DesktopWidgetState[] = [
     widgetId: 'files',
     open: false,
     layer: 'desktop',
-    opacity: 0.92,
+    opacity: 0.18,
     x: null,
     y: null,
     width: 304,
@@ -135,7 +136,7 @@ export const widgetBridge = {
       if (!target) {
         throw new Error('Unknown widget');
       }
-      target.opacity = Math.max(0.35, Math.min(1, opacity));
+      target.opacity = Math.max(0.04, Math.min(0.96, opacity));
       emitPreview();
       return { ...target };
     }
@@ -147,6 +148,27 @@ export const widgetBridge = {
       return;
     }
     await invokeBridge<void>('widget_begin_drag', { widgetId });
+  },
+
+  async beginResize(widgetId: WidgetId, direction: ResizeDirection): Promise<void> {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    await invokeBridge<void>('widget_begin_resize', { widgetId, direction });
+  },
+
+  async updateResize(widgetId: WidgetId): Promise<void> {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    await invokeBridge<void>('widget_update_resize', { widgetId });
+  },
+
+  async endResize(widgetId: WidgetId): Promise<void> {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    await invokeBridge<void>('widget_end_resize', { widgetId });
   },
 
   async persistBounds(widgetId: WidgetId): Promise<void> {

@@ -1,6 +1,6 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
-import type { DockEdge, DockStateSnapshot, DockTheme } from '@/types/dock';
+import type { DockEdge, DockStateSnapshot, DockTheme, ResizeDirection } from '@/types/dock';
 import { invokeBridge, isTauriRuntime } from './runtime';
 
 const DOCK_STATE_EVENT = 'dock://state-changed';
@@ -99,6 +99,27 @@ export const dockBridge = {
       return;
     }
     await invokeBridge<void>('dock_begin_drag');
+  },
+
+  async beginResize(direction: ResizeDirection): Promise<void> {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    await invokeBridge<void>('dock_begin_resize', { direction });
+  },
+
+  async updateResize(): Promise<void> {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    await invokeBridge<void>('dock_update_resize');
+  },
+
+  async endResize(): Promise<void> {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    await invokeBridge<void>('dock_end_resize');
   },
 
   async setFocusable(focusable: boolean): Promise<void> {

@@ -5,7 +5,7 @@ import { toBridgeError } from '@/bridge/runtime';
 import { storageBridge } from '@/bridge/storageBridge';
 import { getModuleById, REGISTERED_MODULES } from '@/modules/registry';
 import { useToastStore } from '@/store/useToastStore';
-import type { DockStateSnapshot, DockTheme, ShellOverlay } from '@/types/dock';
+import type { DockStateSnapshot, DockTheme, ResizeDirection, ShellOverlay } from '@/types/dock';
 
 export type { ShellOverlay };
 
@@ -163,6 +163,9 @@ interface DockStoreState extends DockStateSnapshot {
   reorderEnabledModules: (fromId: string, toId: string) => Promise<void>;
   acquireDragLock: () => () => void;
   beginDrag: () => Promise<void>;
+  beginResize: (direction: ResizeDirection) => Promise<void>;
+  updateResize: () => Promise<void>;
+  endResize: () => Promise<void>;
   setFocusable: (focusable: boolean) => Promise<void>;
 }
 
@@ -563,6 +566,30 @@ function createDockStore() {
         await dockBridge.beginDrag();
       } catch (err) {
         console.warn('[useDockStore] beginDrag failed:', err);
+      }
+    },
+
+    beginResize: async (direction) => {
+      try {
+        await dockBridge.beginResize(direction);
+      } catch (err) {
+        console.warn('[useDockStore] beginResize failed:', err);
+      }
+    },
+
+    updateResize: async () => {
+      try {
+        await dockBridge.updateResize();
+      } catch {
+        // Ignore transient resize frame errors.
+      }
+    },
+
+    endResize: async () => {
+      try {
+        await dockBridge.endResize();
+      } catch (err) {
+        console.warn('[useDockStore] endResize failed:', err);
       }
     },
 
