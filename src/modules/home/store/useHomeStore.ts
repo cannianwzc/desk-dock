@@ -29,6 +29,8 @@ interface HomeStoreState {
   toggleWidgetEnabled: (id: WidgetId) => Promise<void>;
   toggleWidgetSize: (id: WidgetId) => Promise<void>;
   moveWidget: (id: WidgetId, direction: -1 | 1) => Promise<void>;
+  reorderWidgets: (fromId: WidgetId, toId: WidgetId, persist?: boolean) => Promise<void>;
+  persistCurrentLayout: () => Promise<void>;
   resetLayout: () => Promise<void>;
   togglePinToDesktop: (id: WidgetId) => Promise<void>;
 }
@@ -206,6 +208,37 @@ function createHomeStore() {
         if (changed) {
           await persistIfWritable(nextSlots);
         }
+      },
+
+      reorderWidgets: async (fromId, toId, persist = true) => {
+        if (fromId === toId) {
+          return;
+        }
+        let nextSlots: HomeWidgetSlot[] = [];
+        let changed = false;
+        set((state) => {
+          const fromIdx = state.slots.findIndex((s) => s.id === fromId);
+          const toIdx = state.slots.findIndex((s) => s.id === toId);
+          if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) {
+            return state;
+          }
+          changed = true;
+          const copy = [...state.slots];
+          const [moved] = copy.splice(fromIdx, 1);
+          if (!moved) {
+            return state;
+          }
+          copy.splice(toIdx, 0, moved);
+          nextSlots = copy;
+          return { slots: nextSlots };
+        });
+        if (changed && persist) {
+          await persistIfWritable(nextSlots);
+        }
+      },
+
+      persistCurrentLayout: async () => {
+        await persistIfWritable(get().slots);
       },
 
       resetLayout: async () => {

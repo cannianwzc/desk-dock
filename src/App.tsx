@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { widgetBridge } from '@/bridge/widgetBridge';
@@ -7,13 +7,23 @@ import { SidebarShell } from '@/components/SidebarShell';
 import { getModuleById, REGISTERED_MODULES } from '@/modules/registry';
 import { useDockStore } from '@/store/useDockStore';
 import { useToastStore } from '@/store/useToastStore';
+import type { ResizeDirection } from '@/types/dock';
 import type { DockModuleDefinition, DockModuleHostContext } from '@/types/module';
+import type { WidgetId } from '@/types/widget';
+import { getWidgetByModuleId, WIDGET_REGISTRY } from '@/widgets/registry';
 
 const ModuleManagerPanel = lazy(() =>
   import('@/components/ModuleManagerPanel').then((m) => ({ default: m.ModuleManagerPanel })),
 );
 const SettingsPanel = lazy(() =>
   import('@/components/SettingsPanel').then((m) => ({ default: m.SettingsPanel })),
+);
+const AppSettingsView = lazy(() =>
+  import('@/widgets/AppSettingsView').then((m) => ({ default: m.AppSettingsView })),
+);
+
+const CONFIGURABLE_MODULE_IDS: ReadonlySet<string> = new Set(
+  WIDGET_REGISTRY.map((w) => w.targetModuleId).filter((id): id is string => Boolean(id)),
 );
 
 const TEXT_INPUT_TYPES = new Set([
@@ -71,6 +81,9 @@ export function App() {
     togglePinned,
     toggleTheme,
     beginDrag,
+    beginResize,
+    updateResize,
+    endResize,
     acquireDragLock,
     setFocusable,
     setActiveModuleId,
@@ -88,6 +101,9 @@ export function App() {
       togglePinned: s.togglePinned,
       toggleTheme: s.toggleTheme,
       beginDrag: s.beginDrag,
+      beginResize: s.beginResize,
+      updateResize: s.updateResize,
+      endResize: s.endResize,
       acquireDragLock: s.acquireDragLock,
       setFocusable: s.setFocusable,
       setActiveModuleId: s.setActiveModuleId,
@@ -211,6 +227,21 @@ export function App() {
     void beginDrag();
   }, [beginDrag]);
 
+  const handleBeginResize = useCallback(
+    (direction: ResizeDirection) => {
+      void beginResize(direction);
+    },
+    [beginResize],
+  );
+
+  const handleUpdateResize = useCallback(() => {
+    void updateResize();
+  }, [updateResize]);
+
+  const handleEndResize = useCallback(() => {
+    void endResize();
+  }, [endResize]);
+
   const handleReorderModules = useCallback(
     (fromId: string, toId: string) => {
       void reorderEnabledModules(fromId, toId);
@@ -218,17 +249,29 @@ export function App() {
     [reorderEnabledModules],
   );
 
+  const [moduleSettingsWidgetId, setModuleSettingsWidgetId] = useState<WidgetId | null>(null);
+
   const handleToggleModuleManager = useCallback(() => {
+    setModuleSettingsWidgetId(null);
     toggleShellOverlay('modules');
   }, [toggleShellOverlay]);
 
   const handleToggleSettings = useCallback(() => {
+    setModuleSettingsWidgetId(null);
     toggleShellOverlay('settings');
   }, [toggleShellOverlay]);
 
   const handleCloseOverlay = useCallback(() => {
+    setModuleSettingsWidgetId(null);
     setShellOverlay('none');
   }, [setShellOverlay]);
+
+  const handleOpenModuleSettings = useCallback((moduleId: string) => {
+    const widget = getWidgetByModuleId(moduleId);
+    if (widget) {
+      setModuleSettingsWidgetId(widget.id);
+    }
+  }, []);
 
   const handleToggleModule = useCallback(
     (id: string) => {
@@ -303,6 +346,9 @@ export function App() {
         onTogglePin={handleTogglePin}
         onToggleTheme={handleToggleTheme}
         onBeginDrag={handleBeginDrag}
+        onBeginResize={handleBeginResize}
+        onUpdateResize={handleUpdateResize}
+        onEndResize={handleEndResize}
         onAcquireDragLock={acquireDragLock}
         onSelectModule={setActiveModuleId}
         onReorderModules={handleReorderModules}
@@ -333,20 +379,34 @@ export function App() {
           <div className="fluent-enter flex min-h-0 min-w-0 flex-1 flex-col">
             <ErrorBoundary
               variant="module"
-              resetKey="modules"
+              resetKey={moduleSettingsWidgetId ?? 'modules'}
               label="积木扩展管理"
               onFallbackAction={handleCloseOverlay}
               fallbackActionLabel="返回工作台"
             >
               <Suspense fallback={null}>
-                <ModuleManagerPanel
-                  modules={REGISTERED_MODULES}
-                  enabledModules={enabledModules}
-                  isHorizontal={edge === 'top'}
-                  onToggleModule={handleToggleModule}
-                  onOpenModule={setActiveModuleId}
-                  onClose={handleCloseOverlay}
-                />
+                {moduleSettingsWidgetId ? (
+                  <AppSettingsView
+                    widgetId={moduleSettingsWidgetId}
+                    onBack={() => setModuleSettingsWidgetId(null)}
+                    onOpenModule={(modId) => {
+                      setModuleSettingsWidgetId(null);
+                      setActiveModuleId(modId);
+                    }}
+                    onNotify={notify}
+                  />
+                ) : (
+                  <ModuleManagerPanel
+                    modules={REGISTERED_MODULES}
+                    enabledModules={enabledModules}
+                    configurableModuleIds={CONFIGURABLE_MODULE_IDS}
+                    isHorizontal={edge === 'top'}
+                    onToggleModule={handleToggleModule}
+                    onOpenModule={setActiveModuleId}
+                    onOpenModuleSettings={handleOpenModuleSettings}
+                    onClose={handleCloseOverlay}
+                  />
+                )}
               </Suspense>
             </ErrorBoundary>
           </div>
