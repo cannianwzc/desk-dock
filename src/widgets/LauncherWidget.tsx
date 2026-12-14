@@ -17,6 +17,7 @@ import { toBridgeError } from '@/bridge/runtime';
 import { storageBridge } from '@/bridge/storageBridge';
 import { systemBridge, type SystemQuickActionId } from '@/bridge/systemBridge';
 import type { WidgetComponentProps } from '@/types/widget';
+import { useWidgetSettings } from './useWidgetSettings';
 
 interface StoredActionItem {
   id: string;
@@ -163,8 +164,15 @@ export const LauncherWidget = memo(function LauncherWidget({
     }
   };
 
-  const limit = mode === 'desktop' ? 6 : size === 'full' ? 6 : 4;
-  const cols = mode === 'desktop' || size === 'full' ? 'grid-cols-3' : 'grid-cols-2';
+  const { values } = useWidgetSettings('launcher');
+  const configuredMax = typeof values.maxItems === 'number' ? values.maxItems : 6;
+  const configuredCols = values.columns === '2' ? 2 : values.columns === '4' ? 4 : 3;
+
+  const limit = size === 'half' && mode !== 'desktop' ? Math.min(configuredMax, 4) : configuredMax;
+  const effectiveCols =
+    size === 'half' && mode !== 'desktop' ? Math.min(configuredCols, 2) : configuredCols;
+  const cols =
+    effectiveCols === 4 ? 'grid-cols-4' : effectiveCols === 2 ? 'grid-cols-2' : 'grid-cols-3';
   const shown = items.slice(0, limit);
 
   if (shown.length === 0) {

@@ -5,6 +5,7 @@ import { clipboardBridge } from '@/bridge/clipboardBridge';
 import { toBridgeError } from '@/bridge/runtime';
 import { storageBridge } from '@/bridge/storageBridge';
 import type { WidgetComponentProps } from '@/types/widget';
+import { useWidgetSettings } from './useWidgetSettings';
 
 interface StoredClipEntry {
   id: string;
@@ -30,6 +31,11 @@ export const ClipboardWidget = memo(function ClipboardWidget({
   size,
   notify,
 }: WidgetComponentProps) {
+  const { values } = useWidgetSettings('clipboard');
+  const clickAction = values.clickAction === 'copy' ? 'copy' : 'paste';
+  const showImages = values.showImages !== false;
+  const configuredMax = typeof values.maxItems === 'number' ? values.maxItems : 5;
+
   const [entries, setEntries] = useState<StoredClipEntry[]>([]);
 
   const reload = useCallback(async () => {
@@ -89,8 +95,9 @@ export const ClipboardWidget = memo(function ClipboardWidget({
     }
   };
 
-  const limit = mode === 'desktop' ? 6 : size === 'full' ? 4 : 3;
-  const shown = entries.slice(0, limit);
+  const limit = size === 'half' && mode !== 'desktop' ? Math.min(configuredMax, 3) : configuredMax;
+  const visibleEntries = showImages ? entries : entries.filter((entry) => entry.kind !== 'image');
+  const shown = visibleEntries.slice(0, limit);
 
   if (shown.length === 0) {
     return (
@@ -115,14 +122,14 @@ export const ClipboardWidget = memo(function ClipboardWidget({
             key={entry.id}
             role="button"
             tabIndex={0}
-            onClick={() => void handlePaste(entry)}
+            onClick={() => void (clickAction === 'copy' ? handleCopy(entry) : handlePaste(entry))}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                void handlePaste(entry);
+                void (clickAction === 'copy' ? handleCopy(entry) : handlePaste(entry));
               }
             }}
-            title="点击直接粘贴到当前窗口"
+            title={clickAction === 'copy' ? '点击复制到剪贴板' : '点击直接粘贴到当前窗口'}
             className="group flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
             style={{ background: 'var(--surface-subtle)' }}
           >

@@ -5,6 +5,7 @@ import { fsBridge } from '@/bridge/fsBridge';
 import { toBridgeError } from '@/bridge/runtime';
 import { storageBridge } from '@/bridge/storageBridge';
 import type { WidgetComponentProps } from '@/types/widget';
+import { useWidgetSettings } from './useWidgetSettings';
 
 interface StoredShelfItem {
   id: string;
@@ -24,6 +25,11 @@ const SHELF_MODULE_ID = 'file-shelf';
 const EMPTY_SHELF: StoredShelfData = { version: 1, activeGroupId: 'inbox', items: [] };
 
 export const FilesWidget = memo(function FilesWidget({ mode, size, notify }: WidgetComponentProps) {
+  const { values } = useWidgetSettings('files');
+  const scope = values.scope === 'all' ? 'all' : 'activeGroup';
+  const configuredMax = typeof values.maxItems === 'number' ? values.maxItems : 6;
+  const configuredCols = values.columns === '2' ? 2 : 3;
+
   const [items, setItems] = useState<StoredShelfItem[]>([]);
   const [icons, setIcons] = useState<Record<string, string>>({});
 
@@ -32,8 +38,9 @@ export const FilesWidget = memo(function FilesWidget({ mode, size, notify }: Wid
     if (loaded.status === 'loaded' || loaded.status === 'empty') {
       const all = Array.isArray(loaded.data?.items) ? loaded.data.items : [];
       const activeGroup = loaded.data?.activeGroupId;
-      const inActive = activeGroup ? all.filter((i) => i.groupId === activeGroup) : all;
-      const picked = (inActive.length > 0 ? inActive : all).slice(0, 6);
+      const inActive =
+        scope === 'activeGroup' && activeGroup ? all.filter((i) => i.groupId === activeGroup) : all;
+      const picked = (inActive.length > 0 ? inActive : all).slice(0, Math.max(configuredMax, 12));
       setItems(picked);
 
       if (picked.length > 0) {
@@ -43,7 +50,7 @@ export const FilesWidget = memo(function FilesWidget({ mode, size, notify }: Wid
         }
       }
     }
-  }, []);
+  }, [configuredMax, scope]);
 
   useEffect(() => {
     void reload();
@@ -73,8 +80,9 @@ export const FilesWidget = memo(function FilesWidget({ mode, size, notify }: Wid
     }
   };
 
-  const limit = mode === 'desktop' ? 6 : size === 'full' ? 6 : 4;
-  const cols = mode === 'desktop' || size === 'full' ? 'grid-cols-3' : 'grid-cols-2';
+  const limit = size === 'half' && mode !== 'desktop' ? Math.min(configuredMax, 4) : configuredMax;
+  const cols =
+    (size === 'half' && mode !== 'desktop') || configuredCols === 2 ? 'grid-cols-2' : 'grid-cols-3';
   const shown = items.slice(0, limit);
 
   if (shown.length === 0) {

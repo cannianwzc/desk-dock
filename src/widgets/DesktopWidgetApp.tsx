@@ -1,9 +1,17 @@
 import { ArrowUpRight, Droplet, GripHorizontal, Layers, Pin, X } from 'lucide-react';
-import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { dockBridge } from '@/bridge/dockBridge';
 import { widgetBridge } from '@/bridge/widgetBridge';
-import type { DockTheme } from '@/types/dock';
+import { ResizeHandles } from '@/components/ResizeHandles';
+import type { DockTheme, ResizeDirection } from '@/types/dock';
 import type { ToastTone } from '@/types/module';
 import type { WidgetId, WidgetLayer } from '@/types/widget';
 import { getWidgetById } from './registry';
@@ -29,7 +37,17 @@ function isTextEditable(el: EventTarget | null): el is HTMLElement {
   return el instanceof HTMLElement && el.isContentEditable;
 }
 
-const OPACITY_STEPS = [0.94, 0.8, 0.62] as const;
+const OPACITY_STEPS = [0.06, 0.18, 0.42, 0.76] as const;
+const WIDGET_RESIZE_DIRECTIONS: readonly ResizeDirection[] = [
+  'n',
+  's',
+  'e',
+  'w',
+  'ne',
+  'nw',
+  'se',
+  'sw',
+];
 
 interface LocalToast {
   id: number;
@@ -42,7 +60,7 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
   const [theme, setTheme] = useState<DockTheme>('light');
   const [nativeBackdrop, setNativeBackdrop] = useState(false);
   const [layer, setLayer] = useState<WidgetLayer>('desktop');
-  const [opacity, setOpacity] = useState(0.92);
+  const [opacity, setOpacity] = useState(0.18);
   const [toast, setToast] = useState<LocalToast | null>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
   const toastSeqRef = useRef(0);
@@ -193,16 +211,47 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
   };
 
   const handleCycleOpacity = () => {
-    const idx = OPACITY_STEPS.findIndex((step) => Math.abs(step - opacity) < 0.08);
-    const nextOpacity = OPACITY_STEPS[(idx + 1) % OPACITY_STEPS.length] ?? 0.94;
+    let closestIdx = 0;
+    let bestDiff = Number.POSITIVE_INFINITY;
+    OPACITY_STEPS.forEach((step, idx) => {
+      const diff = Math.abs(step - opacity);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        closestIdx = idx;
+      }
+    });
+    const nextOpacity = OPACITY_STEPS[(closestIdx + 1) % OPACITY_STEPS.length] ?? 0.18;
     setOpacity(nextOpacity);
     void widgetBridge.setOpacity(widgetId, nextOpacity);
-    notify(`透明度 ${Math.round(nextOpacity * 100)}%`, 'info', 1200);
+    const label =
+      nextOpacity <= 0.1
+        ? '极简透明框'
+        : nextOpacity <= 0.25
+          ? '清透透明框'
+          : nextOpacity <= 0.5
+            ? '半透玻璃'
+            : '高对比卡片';
+    notify(`${label}（底色 ${Math.round(nextOpacity * 100)}%）`, 'info', 1400);
   };
 
   const handleOpenInMain = useCallback((moduleId: string) => {
     void widgetBridge.openModuleInMain(moduleId);
   }, []);
+
+  const handleBeginResize = useCallback(
+    (direction: ResizeDirection) => {
+      void widgetBridge.beginResize(widgetId, direction);
+    },
+    [widgetId],
+  );
+
+  const handleUpdateResize = useCallback(() => {
+    void widgetBridge.updateResize(widgetId);
+  }, [widgetId]);
+
+  const handleEndResize = useCallback(() => {
+    void widgetBridge.endResize(widgetId);
+  }, [widgetId]);
 
   if (!def) {
     return null;
@@ -211,16 +260,57 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
   const Icon = def.icon;
   const WidgetComp = def.component;
   const isTopmost = layer === 'topmost';
+  const isLight = theme === 'light';
+  const bgAlpha = Math.max(0.04, Math.min(0.92, opacity));
+
+  const desktopTransparentVars = !isTopmost
+    ? ({
+        '--surface-card': isLight
+          ? `rgba(255, 255, 255, ${Math.min(0.55, bgAlpha + 0.14).toFixed(2)})`
+          : `rgba(15, 23, 42, ${Math.min(0.52, bgAlpha + 0.14).toFixed(2)})`,
+        '--surface-card-hover': isLight
+          ? `rgba(255, 255, 255, ${Math.min(0.76, bgAlpha + 0.28).toFixed(2)})`
+          : `rgba(15, 23, 42, ${Math.min(0.68, bgAlpha + 0.28).toFixed(2)})`,
+        '--surface-subtle': isLight ? 'rgba(255, 255, 255, 0.2)' : 'rgba(15, 23, 42, 0.24)',
+        '--surface-subtle-hover': isLight ? 'rgba(255, 255, 255, 0.36)' : 'rgba(15, 23, 42, 0.4)',
+        '--surface-input': isLight ? 'rgba(255, 255, 255, 0.36)' : 'rgba(15, 23, 42, 0.38)',
+        '--border-card': isLight ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.18)',
+        '--border-divider': isLight ? 'rgba(255, 255, 255, 0.35)' : 'rgba(255, 255, 255, 0.14)',
+        '--shadow-card': 'none',
+      } as CSSProperties)
+    : undefined;
+
+  const containerStyle: CSSProperties = isTopmost
+    ? {
+        background: nativeBackdrop
+          ? 'var(--surface-panel-native)'
+          : isLight
+            ? `rgba(246, 248, 251, ${Math.max(0.65, bgAlpha).toFixed(2)})`
+            : `rgba(24, 26, 32, ${Math.max(0.68, bgAlpha).toFixed(2)})`,
+        border: '1px solid var(--border-panel)',
+        color: 'var(--text-primary)',
+      }
+    : {
+        ...desktopTransparentVars,
+        background: isLight
+          ? `rgba(255, 255, 255, ${bgAlpha.toFixed(2)})`
+          : `rgba(15, 23, 42, ${bgAlpha.toFixed(2)})`,
+        border: isLight
+          ? '1px solid rgba(255, 255, 255, 0.56)'
+          : '1px solid rgba(255, 255, 255, 0.24)',
+        boxShadow: isLight
+          ? 'inset 0 1px 0 rgba(255, 255, 255, 0.55)'
+          : 'inset 0 1px 0 rgba(255, 255, 255, 0.14)',
+        color: 'var(--text-primary)',
+        textShadow: isLight
+          ? '0 1px 2px rgba(255, 255, 255, 0.55)'
+          : '0 1px 3px rgba(0, 0, 0, 0.55)',
+      };
 
   return (
     <div
-      className="relative flex h-full w-full flex-col overflow-hidden"
-      style={{
-        opacity,
-        background: nativeBackdrop ? 'var(--surface-panel-native)' : 'var(--surface-panel-solid)',
-        border: '1px solid var(--border-panel)',
-        color: 'var(--text-primary)',
-      }}
+      className="group/widget relative flex h-full w-full flex-col overflow-hidden rounded-[12px]"
+      style={containerStyle}
     >
       <header
         className="flex h-8 shrink-0 items-center justify-between px-2.5"
@@ -228,7 +318,7 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
       >
         <div
           onMouseDown={handleHeaderMouseDown}
-          title="按住拖动到桌面任意位置"
+          title="按住拖动到桌面任意位置 · 拖动边缘可拉大"
           className="flex min-w-0 flex-1 cursor-grab items-center gap-1.5 py-1 select-none active:cursor-grabbing"
         >
           <span
@@ -244,14 +334,14 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
           />
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5 opacity-55 transition-opacity duration-150 group-hover/widget:opacity-100">
           <button
             type="button"
-            aria-label={isTopmost ? '切换为贴桌面置底' : '切换为悬浮置顶'}
+            aria-label={isTopmost ? '切换为贴桌面背景' : '切换为悬浮置顶'}
             title={
               isTopmost
-                ? '当前悬浮置顶（点此切为贴桌面置底）'
-                : '当前贴桌面置底（点此切为悬浮置顶）'
+                ? '当前悬浮置顶（点此切为贴桌面背景透明框）'
+                : '当前贴桌面背景（Win+D 显示桌面不消失 · 点此切为悬浮置顶）'
             }
             onClick={handleToggleLayer}
             className="fluent-icon-btn cursor-pointer rounded-md p-1"
@@ -264,8 +354,8 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
 
           <button
             type="button"
-            aria-label="调节透明度"
-            title={`调节透明度（当前 ${Math.round(opacity * 100)}%）`}
+            aria-label="调节透明框底色浓度"
+            title={`调节透明框底色浓度（当前 ${Math.round(bgAlpha * 100)}%）`}
             onClick={handleCycleOpacity}
             className="fluent-icon-btn cursor-pointer rounded-md p-1"
           >
@@ -330,6 +420,13 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
           {toast.message}
         </div>
       ) : null}
+      <ResizeHandles
+        directions={WIDGET_RESIZE_DIRECTIONS}
+        onBeginResize={handleBeginResize}
+        onUpdateResize={handleUpdateResize}
+        onEndResize={handleEndResize}
+        cornerHint="se"
+      />
     </div>
   );
 }
