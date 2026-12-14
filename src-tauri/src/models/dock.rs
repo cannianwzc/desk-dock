@@ -17,6 +17,19 @@ pub enum DockTheme {
     Dark,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResizeDirection {
+    N,
+    S,
+    E,
+    W,
+    Ne,
+    Nw,
+    Se,
+    Sw,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DockConfig {
@@ -25,6 +38,7 @@ pub struct DockConfig {
     pub pinned: bool,
     pub anchor_ratio: f64,
     pub width_logical: u32,
+    pub side_height_logical: Option<u32>,
     pub top_width_logical: u32,
     pub top_height_logical: u32,
     pub pill_thickness_logical: u32,
@@ -45,6 +59,7 @@ impl Default for DockConfig {
             pinned: false,
             anchor_ratio: 0.5,
             width_logical: 340,
+            side_height_logical: None,
             top_width_logical: 560,
             top_height_logical: 336,
             pill_thickness_logical: 10,

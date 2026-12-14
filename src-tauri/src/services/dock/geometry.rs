@@ -1,4 +1,4 @@
-use crate::models::dock::{DockConfig, DockEdge};
+use crate::models::dock::{DockConfig, DockEdge, ResizeDirection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkArea {
@@ -41,6 +41,7 @@ pub struct GeometryParams {
     pub edge: DockEdge,
     pub anchor_ratio: f64,
     pub width_logical: u32,
+    pub side_height_logical: Option<u32>,
     pub top_width_logical: u32,
     pub top_height_logical: u32,
     pub pill_thickness_logical: u32,
@@ -53,6 +54,7 @@ impl From<&DockConfig> for GeometryParams {
             edge: cfg.edge,
             anchor_ratio: cfg.anchor_ratio,
             width_logical: cfg.width_logical,
+            side_height_logical: cfg.side_height_logical,
             top_width_logical: cfg.top_width_logical,
             top_height_logical: cfg.top_height_logical,
             pill_thickness_logical: cfg.pill_thickness_logical,
@@ -155,10 +157,15 @@ fn compute_side_rects(
     let max_inner_h = (avail_h - 2 * edge_pad).max(1);
 
     let w = ((f64::from(params.width_logical) * scale).round() as i32).clamp(1, max_inner_w);
-    let min_h = ((460.0 * scale).round() as i32).min(max_inner_h);
-    let max_h = ((720.0 * scale).round() as i32).min(max_inner_h).max(min_h);
-    let preferred_h = avail_h - (36.0 * scale).round() as i32;
-    let h = clamp_in_bounds(preferred_h, min_h, max_h).clamp(1, max_inner_h);
+    let h = if let Some(custom_h) = params.side_height_logical {
+        let min_custom = ((360.0 * scale).round() as i32).min(max_inner_h).max(1);
+        ((f64::from(custom_h) * scale).round() as i32).clamp(min_custom, max_inner_h)
+    } else {
+        let min_h = ((460.0 * scale).round() as i32).min(max_inner_h);
+        let max_h = ((720.0 * scale).round() as i32).min(max_inner_h).max(min_h);
+        let preferred_h = avail_h - (36.0 * scale).round() as i32;
+        clamp_in_bounds(preferred_h, min_h, max_h).clamp(1, max_inner_h)
+    };
 
     let col_h = pill_len.min(max_inner_h).max(1);
     let center_y = work.top + (f64::from(avail_h) * ratio).round() as i32;
@@ -278,6 +285,81 @@ pub fn compute_geometry(params: GeometryParams, work: WorkArea, scale: f64) -> D
         collapsed,
         hover_padding: (6.0 * safe_scale).round() as i32,
         leave_buffer: (22.0 * safe_scale).round() as i32,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ResizeLimits {
+    pub min_w: i32,
+    pub max_w: i32,
+    pub min_h: i32,
+    pub max_h: i32,
+}
+
+/// Computes a new clamped physical `WindowRect` when dragging a border/corner by `(dx, dy)`
+/// from `start_rect`, keeping the opposite edge anchored and staying inside `work`.
+pub fn compute_resized_rect(
+    start: WindowRect,
+    dir: ResizeDirection,
+    dx: i32,
+    dy: i32,
+    limits: ResizeLimits,
+    work: WorkArea,
+) -> WindowRect {
+    let mut left = start.x;
+    let mut top = start.y;
+    let mut right = start.x + start.w;
+    let mut bottom = start.y + start.h;
+
+    let work_w = (work.right - work.left).max(1);
+    let work_h = (work.bottom - work.top).max(1);
+    let max_w = limits.max_w.min(work_w).max(1);
+    let min_w = limits.min_w.min(max_w).max(1);
+    let max_h = limits.max_h.min(work_h).max(1);
+    let min_h = limits.min_h.min(max_h).max(1);
+
+    let moves_west = matches!(
+        dir,
+        ResizeDirection::W | ResizeDirection::Nw | ResizeDirection::Sw
+    );
+    let moves_east = matches!(
+        dir,
+        ResizeDirection::E | ResizeDirection::Ne | ResizeDirection::Se
+    );
+    let moves_north = matches!(
+        dir,
+        ResizeDirection::N | ResizeDirection::Nw | ResizeDirection::Ne
+    );
+    let moves_south = matches!(
+        dir,
+        ResizeDirection::S | ResizeDirection::Sw | ResizeDirection::Se
+    );
+
+    if moves_west {
+        let min_left = (right - max_w).max(work.left);
+        let max_left = (right - min_w).max(min_left);
+        left = (start.x + dx).clamp(min_left, max_left);
+    } else if moves_east {
+        let max_right = (left + max_w).min(work.right);
+        let min_right = (left + min_w).min(max_right);
+        right = (start.x + start.w + dx).clamp(min_right, max_right);
+    }
+
+    if moves_north {
+        let min_top = (bottom - max_h).max(work.top);
+        let max_top = (bottom - min_h).max(min_top);
+        top = (start.y + dy).clamp(min_top, max_top);
+    } else if moves_south {
+        let max_bottom = (top + max_h).min(work.bottom);
+        let min_bottom = (top + min_h).min(max_bottom);
+        bottom = (start.y + start.h + dy).clamp(min_bottom, max_bottom);
+    }
+
+    WindowRect {
+        x: left,
+        y: top,
+        w: (right - left).max(1),
+        h: (bottom - top).max(1),
     }
 }
 
@@ -411,5 +493,45 @@ mod tests {
                 assert!(geom.collapsed.y + geom.collapsed.h <= work.bottom);
             }
         }
+    }
+
+    #[test]
+    fn compute_resized_rect_anchors_opposite_edge_and_clamps() {
+        let work = WorkArea::fallback();
+        let start = WindowRect {
+            x: 1580,
+            y: 160,
+            w: 340,
+            h: 640,
+        };
+        let limits = ResizeLimits {
+            min_w: 260,
+            max_w: 720,
+            min_h: 360,
+            max_h: 960,
+        };
+        // Pulling left border outward by 120px widens left while keeping right edge pinned at 1920.
+        let wider = compute_resized_rect(start, ResizeDirection::W, -120, 0, limits, work);
+        assert_eq!(wider.x + wider.w, 1920);
+        assert_eq!(wider.w, 460);
+        assert_eq!(wider.h, 640);
+
+        // Pulling beyond max_w clamps cleanly without moving the anchored right edge.
+        let clamped = compute_resized_rect(start, ResizeDirection::W, -1000, 0, limits, work);
+        assert_eq!(clamped.x + clamped.w, 1920);
+        assert_eq!(clamped.w, 720);
+
+        // Pulling south-east corner grows both width and height while keeping top-left fixed.
+        let widget_start = WindowRect {
+            x: 200,
+            y: 120,
+            w: 280,
+            h: 200,
+        };
+        let grown = compute_resized_rect(widget_start, ResizeDirection::Se, 80, 90, limits, work);
+        assert_eq!(grown.x, 200);
+        assert_eq!(grown.y, 120);
+        assert_eq!(grown.w, 360);
+        assert_eq!(grown.h, 360);
     }
 }

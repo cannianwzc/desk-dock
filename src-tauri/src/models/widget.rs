@@ -43,7 +43,7 @@ impl WidgetId {
     pub const fn title(self) -> &'static str {
         match self {
             Self::Clock => "DeskDock · 时钟问候",
-            Self::Todos => "DeskDock · 今日待办",
+            Self::Todos => "DeskDock · 待办与便签",
             Self::Launcher => "DeskDock · 快捷指令",
             Self::Clipboard => "DeskDock · 最近剪贴板",
             Self::Files => "DeskDock · 常用文件",
@@ -102,7 +102,7 @@ impl DesktopWidgetState {
             widget_id,
             open: false,
             layer: WidgetLayer::Desktop,
-            opacity: 0.92,
+            opacity: 0.18,
             x: None,
             y: None,
             width,

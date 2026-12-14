@@ -23,51 +23,52 @@ mod modules;
 mod platform;
 mod services;
 
+fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let handle = app.handle();
+    let storage = StorageService::from_app(handle)?;
+    logging::init_logging(storage.base_dir());
+
+    let foreground = ForegroundWindowTracker::default();
+    let clipboard = ClipboardService::new(false, storage.base_dir(), foreground);
+
+    let registry = ModuleRegistry::new(vec![
+        Arc::new(HomeModule) as Arc<dyn BackendModule>,
+        Arc::new(ShelfModule) as Arc<dyn BackendModule>,
+        Arc::new(clipboard.clone()) as Arc<dyn BackendModule>,
+        Arc::new(QuickNotesModule) as Arc<dyn BackendModule>,
+        Arc::new(QuickLauncherModule) as Arc<dyn BackendModule>,
+    ]);
+
+    let mut dock_config = storage.load_dock_config()?;
+    dock_config.enabled_modules = registry.normalize_enabled_ids(&dock_config.enabled_modules);
+
+    let enabled_snapshot = dock_config.enabled_modules.clone();
+    let initial_theme = dock_config.theme;
+    let dock_controller = DockController::new(dock_config, storage.clone());
+    let desktop_widgets = DesktopWidgetService::new(storage.clone());
+
+    app.manage(storage.clone());
+    app.manage(IconCache::default());
+    app.manage(clipboard);
+    app.manage(registry.clone());
+    app.manage(dock_controller.clone());
+    app.manage(desktop_widgets.clone());
+
+    tray::setup_tray(handle)?;
+    let module_ctx = ModuleContext {
+        app: handle,
+        storage: &storage,
+    };
+    registry.start_all(&module_ctx, &enabled_snapshot);
+    dock_controller.start(handle.clone());
+    desktop_widgets.restore_open_widgets_async(handle.clone(), initial_theme);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
-        .setup(|app| {
-            let handle = app.handle();
-            let storage = StorageService::from_app(handle)?;
-            logging::init_logging(storage.base_dir());
-
-            let foreground = ForegroundWindowTracker::default();
-            let clipboard = ClipboardService::new(false, storage.base_dir(), foreground);
-
-            let registry = ModuleRegistry::new(vec![
-                Arc::new(HomeModule) as Arc<dyn BackendModule>,
-                Arc::new(ShelfModule) as Arc<dyn BackendModule>,
-                Arc::new(clipboard.clone()) as Arc<dyn BackendModule>,
-                Arc::new(QuickNotesModule) as Arc<dyn BackendModule>,
-                Arc::new(QuickLauncherModule) as Arc<dyn BackendModule>,
-            ]);
-
-            let mut dock_config = storage.load_dock_config()?;
-            dock_config.enabled_modules =
-                registry.normalize_enabled_ids(&dock_config.enabled_modules);
-
-            let enabled_snapshot = dock_config.enabled_modules.clone();
-            let initial_theme = dock_config.theme;
-            let dock_controller = DockController::new(dock_config, storage.clone());
-            let desktop_widgets = DesktopWidgetService::new(storage.clone());
-
-            app.manage(storage.clone());
-            app.manage(IconCache::default());
-            app.manage(clipboard);
-            app.manage(registry.clone());
-            app.manage(dock_controller.clone());
-            app.manage(desktop_widgets.clone());
-
-            tray::setup_tray(handle)?;
-            let module_ctx = ModuleContext {
-                app: handle,
-                storage: &storage,
-            };
-            registry.start_all(&module_ctx, &enabled_snapshot);
-            dock_controller.start(handle.clone());
-            desktop_widgets.restore_open_widgets_async(handle.clone(), initial_theme);
-            Ok(())
-        })
+        .setup(setup_app)
         .invoke_handler(tauri::generate_handler![
             commands::dock::dock_get_state,
             commands::dock::dock_set_expanded,
@@ -77,6 +78,9 @@ pub fn run() {
             commands::dock::dock_set_enabled_modules,
             commands::dock::dock_set_drag_active,
             commands::dock::dock_begin_drag,
+            commands::dock::dock_begin_resize,
+            commands::dock::dock_update_resize,
+            commands::dock::dock_end_resize,
             commands::dock::dock_set_focusable,
             commands::dock::dock_save_background,
             commands::dock::dock_clear_background,
@@ -107,6 +111,9 @@ pub fn run() {
             commands::widgets::widget_set_layer,
             commands::widgets::widget_set_opacity,
             commands::widgets::widget_begin_drag,
+            commands::widgets::widget_begin_resize,
+            commands::widgets::widget_update_resize,
+            commands::widgets::widget_end_resize,
             commands::widgets::widget_persist_bounds,
             commands::widgets::widget_set_focusable,
             commands::widgets::widget_open_in_main,

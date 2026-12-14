@@ -1,6 +1,7 @@
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::{AppError, AppResult};
+use crate::models::dock::ResizeDirection;
 use crate::models::widget::{DesktopWidgetState, WidgetId, WidgetLayer};
 use crate::services::desktop_widgets::{DesktopWidgetService, DOCK_NAVIGATE_MODULE_EVENT};
 use crate::services::dock::DockController;
@@ -52,11 +53,13 @@ pub async fn widget_close_all(
 pub async fn widget_set_layer(
     app: AppHandle,
     widgets: State<'_, DesktopWidgetService>,
+    dock: State<'_, DockController>,
     widget_id: WidgetId,
     layer: WidgetLayer,
 ) -> AppResult<DesktopWidgetState> {
     let widgets = widgets.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || widgets.set_layer(&app, widget_id, layer))
+    let theme = dock.snapshot().theme;
+    tauri::async_runtime::spawn_blocking(move || widgets.set_layer(&app, widget_id, layer, theme))
         .await
         .map_err(|e| AppError::TaskJoin(e.to_string()))
 }
@@ -77,6 +80,39 @@ pub async fn widget_set_opacity(
 #[tauri::command]
 pub fn widget_begin_drag(app: AppHandle, widget_id: WidgetId) {
     DesktopWidgetService::begin_drag(&app, widget_id);
+}
+
+#[tauri::command]
+pub fn widget_begin_resize(
+    app: AppHandle,
+    widgets: State<'_, DesktopWidgetService>,
+    widget_id: WidgetId,
+    direction: ResizeDirection,
+) {
+    widgets.begin_resize(&app, widget_id, direction);
+}
+
+#[tauri::command]
+pub fn widget_update_resize(
+    app: AppHandle,
+    widgets: State<'_, DesktopWidgetService>,
+    widget_id: WidgetId,
+) {
+    widgets.update_resize(&app, widget_id);
+}
+
+#[tauri::command]
+pub async fn widget_end_resize(
+    app: AppHandle,
+    widgets: State<'_, DesktopWidgetService>,
+    widget_id: WidgetId,
+) -> AppResult<()> {
+    let widgets = widgets.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        widgets.end_resize(&app, widget_id);
+    })
+    .await
+    .map_err(|e| AppError::TaskJoin(e.to_string()))
 }
 
 #[tauri::command]

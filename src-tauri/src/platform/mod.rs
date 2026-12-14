@@ -415,23 +415,194 @@ pub fn apply_window_theme(window: &WebviewWindow, theme: DockTheme) {
 pub fn apply_window_theme(_window: &WebviewWindow, _theme: DockTheme) {}
 
 #[cfg(windows)]
+pub fn apply_widget_window_appearance(
+    window: &WebviewWindow,
+    theme: DockTheme,
+    is_desktop_layer: bool,
+) -> bool {
+    use std::mem::size_of;
+
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows_sys::Win32::UI::Controls::MARGINS;
+
+    const DWMSBT_NONE: i32 = 1;
+    const DWMSBT_TRANSIENTWINDOW: i32 = 3;
+
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let raw_hwnd = hwnd.0;
+
+    apply_window_theme(window, theme);
+
+    unsafe {
+        let margins = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(raw_hwnd, &raw const margins);
+
+        let corner = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            raw_hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const corner).cast(),
+            size_of::<i32>() as u32,
+        );
+
+        // Desktop-pinned widgets disable heavy DWM Acrylic/Mica slabs so they render as a true
+        // alpha-transparent glass frame over the wallpaper; topmost widgets use transient Acrylic.
+        let backdrop = if is_desktop_layer {
+            DWMSBT_NONE
+        } else {
+            DWMSBT_TRANSIENTWINDOW
+        };
+        let ok = DwmSetWindowAttribute(
+            raw_hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE as u32,
+            (&raw const backdrop).cast(),
+            size_of::<i32>() as u32,
+        ) == 0;
+        !is_desktop_layer && ok
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_widget_window_appearance(
+    _window: &WebviewWindow,
+    _theme: DockTheme,
+    _is_desktop_layer: bool,
+) -> bool {
+    false
+}
+
+/// Locates the desktop shell host window containing `SHELLDLL_DefView`.
+/// Works on both Windows 11 24H2+ (where `SHELLDLL_DefView` is a child of `Progman`)
+/// and Windows 10 / 11 <=23H2 (where it sits under a top-level `WorkerW`).
+#[cfg(windows)]
+pub fn find_desktop_shell_owner() -> windows_sys::Win32::Foundation::HWND {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowExW, FindWindowW};
+
+    struct SearchCtx {
+        defview_cls: *const u16,
+        found: HWND,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam as *mut SearchCtx);
+        let def = FindWindowExW(
+            hwnd,
+            std::ptr::null_mut(),
+            ctx.defview_cls,
+            std::ptr::null(),
+        );
+        if !def.is_null() {
+            ctx.found = hwnd;
+            return 0;
+        }
+        1
+    }
+
+    let progman_cls = to_wide_null("Progman");
+    let defview_cls = to_wide_null("SHELLDLL_DefView");
+
+    unsafe {
+        let progman = FindWindowW(progman_cls.as_ptr(), std::ptr::null());
+        if !progman.is_null() {
+            let def_in_progman = FindWindowExW(
+                progman,
+                std::ptr::null_mut(),
+                defview_cls.as_ptr(),
+                std::ptr::null(),
+            );
+            if !def_in_progman.is_null() {
+                return progman;
+            }
+        }
+
+        let mut ctx = SearchCtx {
+            defview_cls: defview_cls.as_ptr(),
+            found: std::ptr::null_mut(),
+        };
+        let _ = EnumWindows(Some(enum_proc), (&raw mut ctx) as LPARAM);
+        if !ctx.found.is_null() {
+            return ctx.found;
+        }
+        progman
+    }
+}
+
+/// Returns true when `hwnd` is a Windows desktop shell container (`Progman` or `WorkerW`),
+/// which becomes foreground during `Win+D` ("Show Desktop") or clicking the desktop wallpaper.
+#[cfg(windows)]
+pub fn is_desktop_shell_hwnd(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
+
+    if hwnd.is_null() {
+        return false;
+    }
+    let mut buf = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if len <= 0 {
+        return false;
+    }
+    let name = String::from_utf16_lossy(&buf[..len as usize]);
+    name == "Progman" || name == "WorkerW"
+}
+
+#[cfg(windows)]
 pub fn apply_widget_window_layer(window: &WebviewWindow, topmost: bool) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, HWND_BOTTOM, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        IsIconic, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_HWNDPARENT, HWND_BOTTOM,
+        HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
     };
 
     if let Ok(hwnd) = window.hwnd() {
-        let insert_after = if topmost { HWND_TOPMOST } else { HWND_BOTTOM };
         unsafe {
-            let _ = SetWindowPos(
-                hwnd.0,
-                insert_after,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
+            if topmost {
+                let _ = SetWindowLongPtrW(hwnd.0, GWLP_HWNDPARENT, 0);
+                let _ = SetWindowPos(
+                    hwnd.0,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            } else {
+                let owner = find_desktop_shell_owner();
+                if !owner.is_null() {
+                    let _ = SetWindowLongPtrW(hwnd.0, GWLP_HWNDPARENT, owner as isize);
+                }
+                if IsIconic(hwnd.0) != 0 {
+                    let _ = ShowWindow(hwnd.0, SW_SHOWNOACTIVATE);
+                }
+                let _ = SetWindowPos(
+                    hwnd.0,
+                    HWND_NOTOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+                let _ = SetWindowPos(
+                    hwnd.0,
+                    HWND_BOTTOM,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
         }
     }
 }
@@ -440,6 +611,27 @@ pub fn apply_widget_window_layer(window: &WebviewWindow, topmost: bool) {
 pub fn apply_widget_window_layer(window: &WebviewWindow, topmost: bool) {
     let _ = window.set_always_on_top(topmost);
 }
+
+/// Ensures a desktop-pinned widget stays visible right above the desktop shell after `Win+D`
+/// ("Show Desktop") without stealing focus or popping above normal application windows.
+#[cfg(windows)]
+pub fn ensure_desktop_widget_visible(window: &WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, IsWindowVisible, ShowWindow, SW_SHOWNOACTIVATE,
+    };
+
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            if IsIconic(hwnd.0) != 0 || IsWindowVisible(hwnd.0) == 0 {
+                let _ = ShowWindow(hwnd.0, SW_SHOWNOACTIVATE);
+            }
+        }
+        apply_widget_window_layer(window, false);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn ensure_desktop_widget_visible(_window: &WebviewWindow) {}
 
 #[cfg(windows)]
 pub fn set_window_bounds(window: &WebviewWindow, rect: WindowRect) {

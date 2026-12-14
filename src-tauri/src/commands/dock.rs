@@ -1,7 +1,7 @@
 use tauri::{AppHandle, State};
 
 use crate::error::{AppError, AppResult};
-use crate::models::dock::{DockEdge, DockStateSnapshot, DockTheme};
+use crate::models::dock::{DockEdge, DockStateSnapshot, DockTheme, ResizeDirection};
 use crate::modules::ModuleRegistry;
 use crate::services::autostart;
 use crate::services::dock::DockController;
@@ -83,6 +83,33 @@ pub fn dock_set_drag_active(app: AppHandle, controller: State<'_, DockController
 #[tauri::command]
 pub fn dock_begin_drag(app: AppHandle, controller: State<'_, DockController>) {
     controller.begin_window_drag(&app);
+}
+
+#[tauri::command]
+pub fn dock_begin_resize(
+    app: AppHandle,
+    controller: State<'_, DockController>,
+    direction: ResizeDirection,
+) {
+    controller.begin_resize(&app, direction);
+}
+
+#[tauri::command]
+pub fn dock_update_resize(app: AppHandle, controller: State<'_, DockController>) {
+    controller.update_resize(&app);
+}
+
+#[tauri::command]
+pub async fn dock_end_resize(
+    app: AppHandle,
+    controller: State<'_, DockController>,
+) -> AppResult<()> {
+    let controller = controller.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        controller.end_resize(&app);
+    })
+    .await
+    .map_err(|e| AppError::TaskJoin(e.to_string()))
 }
 
 #[tauri::command]
