@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -9,10 +9,10 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Windo
 
 use crate::error::{AppError, AppResult};
 use crate::infra::sync::lock_unpoisoned;
-use crate::models::dock::DockTheme;
+use crate::models::dock::{DockTheme, ResizeDirection};
 use crate::models::widget::{DesktopWidgetState, WidgetId, WidgetLayer};
 use crate::platform;
-use crate::services::dock::geometry::WindowRect;
+use crate::services::dock::geometry::{compute_resized_rect, ResizeLimits, WindowRect, WorkArea};
 use crate::services::storage::StorageService;
 
 pub const WIDGETS_CHANGED_EVENT: &str = "widgets://changed";
@@ -32,11 +32,16 @@ const fn default_version() -> u32 {
     1
 }
 
+const MIN_WIDGET_W: u32 = 200;
+const MAX_WIDGET_W: u32 = 720;
+const MIN_WIDGET_H: u32 = 110;
+const MAX_WIDGET_H: u32 = 760;
+
 fn clamp_opacity(val: f64) -> f64 {
     if val.is_finite() {
-        val.clamp(0.35, 1.0)
+        val.clamp(0.04, 0.96)
     } else {
-        0.92
+        0.18
     }
 }
 
@@ -74,13 +79,27 @@ fn compute_initial_physical_rect(state: &DesktopWidgetState, scale: f64) -> Wind
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ActiveWidgetResize {
+    widget_id: WidgetId,
+    dir: ResizeDirection,
+    start_cursor: (i32, i32),
+    start_rect: WindowRect,
+    work: WorkArea,
+    scale: f64,
+    last_rect: WindowRect,
+}
+
 #[derive(Clone)]
 pub struct DesktopWidgetService {
     storage: StorageService,
     states: Arc<Mutex<HashMap<WidgetId, DesktopWidgetState>>>,
+    active_resize: Arc<Mutex<Option<ActiveWidgetResize>>>,
     shutting_down: Arc<AtomicBool>,
     move_seq: Arc<AtomicU64>,
     move_persist_pending: Arc<AtomicBool>,
+    guard_started: Arc<AtomicBool>,
+    guard_thread_id: Arc<AtomicU32>,
 }
 
 impl DesktopWidgetService {
@@ -95,16 +114,19 @@ impl DesktopWidgetService {
         {
             for mut item in saved.widgets {
                 let (dw, dh) = item.widget_id.default_logical_size();
+                if saved.version < 2 && item.layer == WidgetLayer::Desktop && item.opacity > 0.85 {
+                    item.opacity = 0.18;
+                }
                 item.opacity = clamp_opacity(item.opacity);
                 item.width = if item.width == 0 {
                     dw
                 } else {
-                    item.width.clamp(220, 480)
+                    item.width.clamp(MIN_WIDGET_W, MAX_WIDGET_W)
                 };
                 item.height = if item.height == 0 {
                     dh
                 } else {
-                    item.height.clamp(120, 520)
+                    item.height.clamp(MIN_WIDGET_H, MAX_WIDGET_H)
                 };
                 map.insert(item.widget_id, item);
             }
@@ -113,9 +135,12 @@ impl DesktopWidgetService {
         Self {
             storage,
             states: Arc::new(Mutex::new(map)),
+            active_resize: Arc::new(Mutex::new(None)),
             shutting_down: Arc::new(AtomicBool::new(false)),
             move_seq: Arc::new(AtomicU64::new(0)),
             move_persist_pending: Arc::new(AtomicBool::new(false)),
+            guard_started: Arc::new(AtomicBool::new(false)),
+            guard_thread_id: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -130,7 +155,7 @@ impl DesktopWidgetService {
     fn persist_and_emit(&self, app: &AppHandle) {
         let snapshot = self.list_states();
         let payload = PersistedWidgetsFile {
-            version: 1,
+            version: 2,
             widgets: snapshot.clone(),
         };
         if let Ok(val) = serde_json::to_value(&payload) {
@@ -194,9 +219,12 @@ impl DesktopWidgetService {
         if let Some(existing) = app.get_webview_window(label) {
             let topmost = state.layer == WidgetLayer::Topmost;
             let _ = existing.set_always_on_top(topmost);
-            platform::apply_window_theme(&existing, theme);
+            let _ = platform::apply_widget_window_appearance(&existing, theme, !topmost);
             platform::apply_widget_window_layer(&existing, topmost);
             let _ = existing.show();
+            if !topmost {
+                self.ensure_show_desktop_guard(app);
+            }
             self.persist_and_emit(app);
             return Ok(state);
         }
@@ -221,18 +249,21 @@ impl DesktopWidgetService {
         let rect = compute_initial_physical_rect(&state, scale);
 
         platform::apply_tool_window_style(&win);
-        let _ = platform::apply_window_appearance(&win, theme);
+        let _ = platform::apply_widget_window_appearance(&win, theme, !topmost);
         platform::set_window_bounds(&win, rect);
         platform::apply_widget_window_layer(&win, topmost);
         let _ = win.show();
-        // Re-assert tool-window/no-activate style and Z-order on the main thread after show
-        // so tao's show/skip_taskbar hooks cannot clear WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE,
-        // and HWND_BOTTOM sticks behind normal windows.
+        // Re-assert tool-window/no-activate style, transparent appearance, and desktop owner
+        // on the main thread after show so tao's show/skip_taskbar hooks cannot clear them.
         let win_after = win.clone();
         let _ = app.run_on_main_thread(move || {
             platform::apply_tool_window_style(&win_after);
+            let _ = platform::apply_widget_window_appearance(&win_after, theme, !topmost);
             platform::apply_widget_window_layer(&win_after, topmost);
         });
+        if !topmost {
+            self.ensure_show_desktop_guard(app);
+        }
 
         {
             let mut guard = lock_unpoisoned(&self.states, "widgets_open_pos");
@@ -356,6 +387,7 @@ impl DesktopWidgetService {
         app: &AppHandle,
         widget_id: WidgetId,
         layer: WidgetLayer,
+        theme: DockTheme,
     ) -> DesktopWidgetState {
         let updated = {
             let mut guard = lock_unpoisoned(&self.states, "widgets_set_layer");
@@ -369,7 +401,14 @@ impl DesktopWidgetService {
         if let Some(win) = app.get_webview_window(widget_id.window_label()) {
             let topmost = layer == WidgetLayer::Topmost;
             let _ = win.set_always_on_top(topmost);
-            platform::apply_widget_window_layer(&win, topmost);
+            let win_clone = win.clone();
+            let _ = app.run_on_main_thread(move || {
+                let _ = platform::apply_widget_window_appearance(&win_clone, theme, !topmost);
+                platform::apply_widget_window_layer(&win_clone, topmost);
+            });
+            if !topmost {
+                self.ensure_show_desktop_guard(app);
+            }
         }
 
         self.persist_and_emit(app);
@@ -400,6 +439,150 @@ impl DesktopWidgetService {
             let _ = win.start_dragging();
         }
     }
+
+    pub fn begin_resize(&self, app: &AppHandle, widget_id: WidgetId, dir: ResizeDirection) {
+        let Some(win) = app.get_webview_window(widget_id.window_label()) else {
+            return;
+        };
+        let (Some(start_cursor), Some(start_rect)) =
+            (platform::get_cursor_pos(), platform::get_window_rect(&win))
+        else {
+            return;
+        };
+        let work = platform::get_work_area_for_window(&win);
+        let scale = win.scale_factor().unwrap_or(1.0);
+        *lock_unpoisoned(&self.active_resize, "widget_resize_begin") = Some(ActiveWidgetResize {
+            widget_id,
+            dir,
+            start_cursor,
+            start_rect,
+            work,
+            scale,
+            last_rect: start_rect,
+        });
+    }
+
+    pub fn update_resize(&self, app: &AppHandle, widget_id: WidgetId) {
+        let Some(win) = app.get_webview_window(widget_id.window_label()) else {
+            return;
+        };
+        let Some((cx, cy)) = platform::get_cursor_pos() else {
+            return;
+        };
+        let next_rect = {
+            let mut guard = lock_unpoisoned(&self.active_resize, "widget_resize_update");
+            let Some(session) = guard.as_mut() else {
+                return;
+            };
+            if session.widget_id != widget_id {
+                return;
+            }
+            let s = session.scale.max(0.5);
+            let limits = ResizeLimits {
+                min_w: (f64::from(MIN_WIDGET_W) * s).round() as i32,
+                max_w: (f64::from(MAX_WIDGET_W) * s).round() as i32,
+                min_h: (f64::from(MIN_WIDGET_H) * s).round() as i32,
+                max_h: (f64::from(MAX_WIDGET_H) * s).round() as i32,
+            };
+            let dx = cx - session.start_cursor.0;
+            let dy = cy - session.start_cursor.1;
+            let computed = compute_resized_rect(
+                session.start_rect,
+                session.dir,
+                dx,
+                dy,
+                limits,
+                session.work,
+            );
+            if computed == session.last_rect {
+                return;
+            }
+            session.last_rect = computed;
+            computed
+        };
+        platform::set_window_bounds(&win, next_rect);
+    }
+
+    pub fn end_resize(&self, app: &AppHandle, widget_id: WidgetId) {
+        let session = {
+            let mut guard = lock_unpoisoned(&self.active_resize, "widget_resize_end");
+            if guard.as_ref().is_some_and(|s| s.widget_id == widget_id) {
+                guard.take()
+            } else {
+                None
+            }
+        };
+        let Some(session) = session else {
+            return;
+        };
+        if let Some(win) = app.get_webview_window(widget_id.window_label()) {
+            let final_rect = platform::get_window_rect(&win).unwrap_or(session.last_rect);
+            let safe_scale = session.scale.max(0.5);
+            let logical_w = ((f64::from(final_rect.w) / safe_scale).round() as u32)
+                .clamp(MIN_WIDGET_W, MAX_WIDGET_W);
+            let logical_h = ((f64::from(final_rect.h) / safe_scale).round() as u32)
+                .clamp(MIN_WIDGET_H, MAX_WIDGET_H);
+            let layer = {
+                let mut guard = lock_unpoisoned(&self.states, "widget_resize_commit");
+                if let Some(entry) = guard.get_mut(&widget_id) {
+                    entry.x = Some(final_rect.x);
+                    entry.y = Some(final_rect.y);
+                    entry.width = logical_w;
+                    entry.height = logical_h;
+                    entry.layer
+                } else {
+                    WidgetLayer::Desktop
+                }
+            };
+            platform::apply_widget_window_layer(&win, layer == WidgetLayer::Topmost);
+        }
+        self.persist_and_emit(app);
+    }
+
+    pub fn restore_all_desktop_widgets(&self, app: &AppHandle) {
+        if self.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        let desktop_ids: Vec<WidgetId> = {
+            let guard = lock_unpoisoned(&self.states, "widgets_restore_desktop");
+            WidgetId::ALL
+                .iter()
+                .copied()
+                .filter(|id| {
+                    guard
+                        .get(id)
+                        .is_some_and(|s| s.open && s.layer == WidgetLayer::Desktop)
+                })
+                .collect()
+        };
+        if desktop_ids.is_empty() {
+            return;
+        }
+        let app_clone = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            for id in desktop_ids {
+                if let Some(win) = app_clone.get_webview_window(id.window_label()) {
+                    platform::ensure_desktop_widget_visible(&win);
+                }
+            }
+        });
+    }
+
+    #[cfg(windows)]
+    fn ensure_show_desktop_guard(&self, app: &AppHandle) {
+        if self.guard_started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        set_guard_context(Some((app.clone(), self.clone())));
+        let tid_slot = Arc::clone(&self.guard_thread_id);
+        let shutting_down = Arc::clone(&self.shutting_down);
+        let _ = thread::Builder::new()
+            .name("deskdock-desktop-guard".to_string())
+            .spawn(move || run_show_desktop_guard_loop(&tid_slot, &shutting_down));
+    }
+
+    #[cfg(not(windows))]
+    fn ensure_show_desktop_guard(&self, _app: &AppHandle) {}
 
     pub fn persist_bounds(&self, app: &AppHandle, widget_id: WidgetId) {
         if let Some(win) = app.get_webview_window(widget_id.window_label()) {
@@ -449,13 +632,33 @@ impl DesktopWidgetService {
 
     pub fn shutdown(&self, app: &AppHandle) {
         self.shutting_down.store(true, Ordering::Release);
+        #[cfg(windows)]
+        {
+            set_guard_context(None);
+            let tid = self.guard_thread_id.swap(0, Ordering::AcqRel);
+            if tid != 0 {
+                unsafe {
+                    let _ = windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                        tid,
+                        windows_sys::Win32::UI::WindowsAndMessaging::WM_QUIT,
+                        0,
+                        0,
+                    );
+                }
+            }
+        }
         for id in WidgetId::ALL {
             if let Some(win) = app.get_webview_window(id.window_label()) {
                 if let Some(rect) = platform::get_window_rect(&win) {
+                    let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
                     let mut guard = lock_unpoisoned(&self.states, "widgets_shutdown_pos");
                     if let Some(entry) = guard.get_mut(&id) {
                         entry.x = Some(rect.x);
                         entry.y = Some(rect.y);
+                        entry.width = ((f64::from(rect.w) / scale).round() as u32)
+                            .clamp(MIN_WIDGET_W, MAX_WIDGET_W);
+                        entry.height = ((f64::from(rect.h) / scale).round() as u32)
+                            .clamp(MIN_WIDGET_H, MAX_WIDGET_H);
                     }
                 }
                 let _ = win.close();
@@ -463,13 +666,130 @@ impl DesktopWidgetService {
         }
         let snapshot = self.list_states();
         let payload = PersistedWidgetsFile {
-            version: 1,
+            version: 2,
             widgets: snapshot,
         };
         if let Ok(val) = serde_json::to_value(&payload) {
             let _ = self.storage.save_module_data(WIDGETS_STORAGE_ID, &val);
         }
     }
+}
+
+#[cfg(windows)]
+static DESKTOP_GUARD_CTX: OnceLock<Mutex<Option<(AppHandle, DesktopWidgetService)>>> =
+    OnceLock::new();
+
+#[cfg(windows)]
+fn set_guard_context(ctx: Option<(AppHandle, DesktopWidgetService)>) {
+    let lock = DESKTOP_GUARD_CTX.get_or_init(|| Mutex::new(None));
+    *lock_unpoisoned(lock, "desktop_guard_ctx") = ctx;
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn show_desktop_event_proc(
+    _hook: windows_sys::Win32::UI::Accessibility::HWINEVENTHOOK,
+    event: u32,
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _event_thread: u32,
+    _event_time: u32,
+) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZESTART,
+    };
+
+    let should_restore = if event == EVENT_SYSTEM_FOREGROUND {
+        platform::is_desktop_shell_hwnd(hwnd)
+    } else if event == EVENT_SYSTEM_MINIMIZESTART {
+        !hwnd.is_null()
+    } else {
+        false
+    };
+    if !should_restore {
+        return;
+    }
+
+    let Some(lock) = DESKTOP_GUARD_CTX.get() else {
+        return;
+    };
+    let pair = lock_unpoisoned(lock, "desktop_guard_read").clone();
+    let Some((app, svc)) = pair else {
+        return;
+    };
+
+    if event == EVENT_SYSTEM_MINIMIZESTART {
+        // Only act when one of our own desktop widget HWNDs is being minimized (e.g. Win+D).
+        let is_own_widget = WidgetId::ALL.iter().any(|id| {
+            app.get_webview_window(id.window_label())
+                .and_then(|w| w.hwnd().ok())
+                .is_some_and(|h| h.0 == hwnd)
+        });
+        if !is_own_widget {
+            return;
+        }
+    }
+
+    svc.restore_all_desktop_widgets(&app);
+    // Re-assert once more after Windows' Show-Desktop transition settles (~120ms).
+    tauri::async_runtime::spawn_blocking(move || {
+        thread::sleep(Duration::from_millis(120));
+        svc.restore_all_desktop_widgets(&app);
+    });
+}
+
+#[cfg(windows)]
+fn run_show_desktop_guard_loop(tid_slot: &AtomicU32, shutting_down: &AtomicBool) {
+    use std::mem::zeroed;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, GetMessageW, TranslateMessage, EVENT_SYSTEM_FOREGROUND,
+        EVENT_SYSTEM_MINIMIZESTART, MSG, WINEVENT_OUTOFCONTEXT,
+    };
+
+    let tid = unsafe { GetCurrentThreadId() };
+    tid_slot.store(tid, Ordering::Release);
+    if shutting_down.load(Ordering::Acquire) {
+        return;
+    }
+
+    unsafe {
+        let fg_hook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            std::ptr::null_mut(),
+            Some(show_desktop_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+        let min_hook = SetWinEventHook(
+            EVENT_SYSTEM_MINIMIZESTART,
+            EVENT_SYSTEM_MINIMIZESTART,
+            std::ptr::null_mut(),
+            Some(show_desktop_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+
+        let mut msg: MSG = zeroed();
+        while !shutting_down.load(Ordering::Acquire)
+            && GetMessageW(&raw mut msg, std::ptr::null_mut(), 0, 0) > 0
+        {
+            TranslateMessage(&raw const msg);
+            DispatchMessageW(&raw const msg);
+        }
+
+        if !fg_hook.is_null() {
+            let _ = UnhookWinEvent(fg_hook);
+        }
+        if !min_hook.is_null() {
+            let _ = UnhookWinEvent(min_hook);
+        }
+    }
+    tid_slot.store(0, Ordering::Release);
 }
 
 #[cfg(test)]
@@ -485,8 +805,8 @@ mod tests {
 
     #[test]
     fn clamps_opacity_into_safe_visible_range() {
-        assert!((clamp_opacity(0.1) - 0.35).abs() < f64::EPSILON);
-        assert!((clamp_opacity(1.5) - 1.0).abs() < f64::EPSILON);
-        assert!((clamp_opacity(f64::NAN) - 0.92).abs() < f64::EPSILON);
+        assert!((clamp_opacity(0.01) - 0.04).abs() < f64::EPSILON);
+        assert!((clamp_opacity(1.5) - 0.96).abs() < f64::EPSILON);
+        assert!((clamp_opacity(f64::NAN) - 0.18).abs() < f64::EPSILON);
     }
 }

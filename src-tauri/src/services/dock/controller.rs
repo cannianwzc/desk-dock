@@ -7,11 +7,11 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::error::AppResult;
 use crate::infra::sync::lock_unpoisoned;
-use crate::models::dock::{DockConfig, DockEdge, DockStateSnapshot, DockTheme};
+use crate::models::dock::{DockConfig, DockEdge, DockStateSnapshot, DockTheme, ResizeDirection};
 use crate::platform::{self, MAIN_WINDOW_LABEL};
 use crate::services::dock::geometry::{
-    compute_geometry, distance_to_rect, point_in_rect, resolve_magnetic_snap, DockGeometry,
-    GeometryParams, WindowRect, WorkArea,
+    compute_geometry, compute_resized_rect, distance_to_rect, point_in_rect, resolve_magnetic_snap,
+    DockGeometry, GeometryParams, ResizeLimits, WindowRect, WorkArea,
 };
 use crate::services::storage::StorageService;
 
@@ -50,6 +50,18 @@ enum DragPhase {
     Idle,
     FileDrop(Instant),
     WindowMove(Instant),
+    WindowResize(Instant),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveDockResize {
+    dir: ResizeDirection,
+    edge: DockEdge,
+    start_cursor: (i32, i32),
+    start_rect: WindowRect,
+    work: WorkArea,
+    scale: f64,
+    last_rect: WindowRect,
 }
 
 /// Pure `Copy` snapshot extracted once per monitor tick — zero heap allocations.
@@ -90,6 +102,7 @@ pub struct DockController {
     wake: Arc<Condvar>,
     /// Serializes all config clone → persist → commit operations to eliminate TOCTOU lost updates.
     config_lock: Arc<Mutex<()>>,
+    active_resize: Arc<Mutex<Option<ActiveDockResize>>>,
     storage: StorageService,
     started: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
@@ -125,6 +138,7 @@ impl DockController {
             inner: Arc::new(Mutex::new(inner)),
             wake: Arc::new(Condvar::new()),
             config_lock: Arc::new(Mutex::new(())),
+            active_resize: Arc::new(Mutex::new(None)),
             storage,
             started: Arc::new(AtomicBool::new(false)),
             shutdown: Arc::new(AtomicBool::new(false)),
@@ -421,6 +435,130 @@ impl DockController {
         self.wake.notify_one();
     }
 
+    pub fn begin_resize(&self, app: &AppHandle, dir: ResizeDirection) {
+        let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+            return;
+        };
+        let (Some(start_cursor), Some(start_rect)) = (
+            platform::get_cursor_pos(),
+            platform::get_window_rect(&window),
+        ) else {
+            return;
+        };
+        let work = platform::get_work_area_for_window(&window);
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let edge = {
+            let mut guard = lock_unpoisoned(&self.inner, "dock_resize_begin");
+            if !guard.desired.is_expanded() {
+                return;
+            }
+            guard.drag_phase = DragPhase::WindowResize(Instant::now());
+            self.wake.notify_one();
+            guard.config.edge
+        };
+        *lock_unpoisoned(&self.active_resize, "dock_active_resize_set") = Some(ActiveDockResize {
+            dir,
+            edge,
+            start_cursor,
+            start_rect,
+            work,
+            scale,
+            last_rect: start_rect,
+        });
+    }
+
+    pub fn update_resize(&self, app: &AppHandle) {
+        let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+            return;
+        };
+        let Some((cx, cy)) = platform::get_cursor_pos() else {
+            return;
+        };
+        let next_rect = {
+            let mut guard = lock_unpoisoned(&self.active_resize, "dock_active_resize_upd");
+            let Some(session) = guard.as_mut() else {
+                return;
+            };
+            let s = session.scale.max(0.5);
+            let limits = match session.edge {
+                DockEdge::Top => ResizeLimits {
+                    min_w: (380.0 * s).round() as i32,
+                    max_w: (1400.0 * s).round() as i32,
+                    min_h: (220.0 * s).round() as i32,
+                    max_h: (860.0 * s).round() as i32,
+                },
+                DockEdge::Left | DockEdge::Right => ResizeLimits {
+                    min_w: (260.0 * s).round() as i32,
+                    max_w: (720.0 * s).round() as i32,
+                    min_h: (360.0 * s).round() as i32,
+                    max_h: (1400.0 * s).round() as i32,
+                },
+            };
+            let dx = cx - session.start_cursor.0;
+            let dy = cy - session.start_cursor.1;
+            let computed = compute_resized_rect(
+                session.start_rect,
+                session.dir,
+                dx,
+                dy,
+                limits,
+                session.work,
+            );
+            if computed == session.last_rect {
+                return;
+            }
+            session.last_rect = computed;
+            computed
+        };
+        platform::set_window_bounds(&window, next_rect);
+    }
+
+    pub fn end_resize(&self, app: &AppHandle) {
+        let session = lock_unpoisoned(&self.active_resize, "dock_active_resize_take").take();
+        let Some(session) = session else {
+            let mut guard = lock_unpoisoned(&self.inner, "dock_resize_clear");
+            if matches!(guard.drag_phase, DragPhase::WindowResize(_)) {
+                guard.drag_phase = DragPhase::Idle;
+                self.wake.notify_one();
+            }
+            return;
+        };
+
+        let final_rect = app
+            .get_webview_window(MAIN_WINDOW_LABEL)
+            .and_then(|w| platform::get_window_rect(&w))
+            .unwrap_or(session.last_rect);
+        let safe_scale = session.scale.max(0.5);
+        let logical_w = (f64::from(final_rect.w) / safe_scale).round() as u32;
+        let logical_h = (f64::from(final_rect.h) / safe_scale).round() as u32;
+        let work_w = f64::from((session.work.right - session.work.left).max(1));
+        let work_h = f64::from((session.work.bottom - session.work.top).max(1));
+
+        let _ = self.update_config(
+            app,
+            |cfg| match session.edge {
+                DockEdge::Top => {
+                    cfg.top_width_logical = logical_w.clamp(380, 1400);
+                    cfg.top_height_logical = logical_h.clamp(220, 860);
+                    let center_x = final_rect.x + final_rect.w / 2;
+                    cfg.anchor_ratio =
+                        (f64::from(center_x - session.work.left) / work_w).clamp(0.08, 0.92);
+                }
+                DockEdge::Left | DockEdge::Right => {
+                    cfg.width_logical = logical_w.clamp(260, 720);
+                    cfg.side_height_logical = Some(logical_h.clamp(360, 1400));
+                    let center_y = final_rect.y + final_rect.h / 2;
+                    cfg.anchor_ratio =
+                        (f64::from(center_y - session.work.top) / work_h).clamp(0.06, 0.94);
+                }
+            },
+            |inner| {
+                inner.drag_phase = DragPhase::Idle;
+                inner.layout_version += 1;
+            },
+        );
+    }
+
     pub fn start(&self, app: AppHandle) {
         if self.started.swap(true, Ordering::AcqRel) {
             return;
@@ -629,6 +767,19 @@ impl DockController {
                         scale,
                         tick.desired,
                     ));
+                    cached_env = None;
+                } else {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                continue;
+            }
+
+            if let DragPhase::WindowResize(started_at) = tick.drag_phase {
+                if started_at.elapsed() >= Duration::from_millis(120)
+                    && !platform::is_primary_mouse_down()
+                {
+                    self.end_resize(app);
+                    current_rect = platform::get_window_rect(window);
                     cached_env = None;
                 } else {
                     thread::sleep(Duration::from_millis(20));
