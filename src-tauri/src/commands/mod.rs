@@ -3,6 +3,7 @@
 
 pub mod clipboard;
 pub mod dock;
+pub mod plugins;
 pub mod quick_action;
 pub mod shelf;
 pub mod storage;

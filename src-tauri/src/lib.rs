@@ -12,6 +12,7 @@ use crate::services::clipboard::ClipboardService;
 use crate::services::desktop_widgets::DesktopWidgetService;
 use crate::services::dock::DockController;
 use crate::services::icon_extract::IconCache;
+use crate::services::plugin_store::{parse_plugin_request, PluginStoreService};
 use crate::services::storage::StorageService;
 use crate::services::tray;
 
@@ -46,6 +47,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let initial_theme = dock_config.theme;
     let dock_controller = DockController::new(dock_config, storage.clone());
     let desktop_widgets = DesktopWidgetService::new(storage.clone());
+    let plugin_store = PluginStoreService::new(storage.clone())?;
 
     app.manage(storage.clone());
     app.manage(IconCache::default());
@@ -53,6 +55,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(registry.clone());
     app.manage(dock_controller.clone());
     app.manage(desktop_widgets.clone());
+    app.manage(plugin_store);
 
     tray::setup_tray(handle)?;
     let module_ctx = ModuleContext {
@@ -65,9 +68,57 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn handle_plugin_protocol(
+    app: &tauri::AppHandle,
+    uri: &tauri::http::Uri,
+) -> tauri::http::Response<Vec<u8>> {
+    let build_error = |status: u16, msg: &str| {
+        tauri::http::Response::builder()
+            .status(status)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .header("Cache-Control", "no-store")
+            .body(msg.as_bytes().to_vec())
+            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+    };
+
+    let Some((plugin_id, token)) = parse_plugin_request(uri) else {
+        return build_error(400, "Invalid plugin sandbox URL");
+    };
+    let Some(store) = app.try_state::<PluginStoreService>() else {
+        return build_error(503, "Plugin store unavailable");
+    };
+
+    match store.render_sandboxed_html(&plugin_id, &token) {
+        Ok(html_bytes) => {
+            tracing::info!(
+                plugin_id,
+                bytes = html_bytes.len(),
+                "Serving sandboxed plugin HTML"
+            );
+            tauri::http::Response::builder()
+            .status(200)
+            .header("Content-Type", "text/html; charset=utf-8")
+            .header("Cache-Control", "no-store")
+            .header(
+                "Content-Security-Policy",
+                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;",
+            )
+            .body(html_bytes)
+            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+        }
+        Err(err) => {
+            tracing::warn!(plugin_id, error = ?err, "Blocked or missing plugin sandbox request");
+            build_error(403, &err.user_message())
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .register_uri_scheme_protocol("deskdock-plugin", |ctx, request| {
+            handle_plugin_protocol(ctx.app_handle(), request.uri())
+        })
         .setup(setup_app)
         .invoke_handler(tauri::generate_handler![
             commands::dock::dock_get_state,
@@ -117,6 +168,14 @@ pub fn run() {
             commands::widgets::widget_persist_bounds,
             commands::widgets::widget_set_focusable,
             commands::widgets::widget_open_in_main,
+            commands::plugins::store_get_config,
+            commands::plugins::store_set_url,
+            commands::plugins::store_fetch_catalog,
+            commands::plugins::plugin_list_installed,
+            commands::plugins::plugin_install,
+            commands::plugins::plugin_set_enabled,
+            commands::plugins::plugin_uninstall,
+            commands::plugins::plugin_http_post,
         ])
         .build(tauri::generate_context!())
         .expect("error while building DeskDock application");

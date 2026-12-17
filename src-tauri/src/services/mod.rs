@@ -5,6 +5,7 @@ pub mod desktop_widgets;
 pub mod dock;
 pub mod file_meta;
 pub mod icon_extract;
+pub mod plugin_store;
 pub mod quick_action;
 pub mod storage;
 pub mod tray;

@@ -1,73 +1,130 @@
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
-/// Allowlisted desktop micro-widget identifiers (1:1 with frontend `WidgetId`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+use crate::services::plugin_store::validate_plugin_id;
+
+pub const PLUGIN_WIDGET_PREFIX: &str = "plugin:";
+
+/// Allowlisted desktop micro-widget identifiers (1:1 with frontend `WidgetId`):
+/// 5 built-in widgets plus dynamically installed store plugins (`plugin:<slug>`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum WidgetId {
     Clock,
     Todos,
     Launcher,
     Clipboard,
     Files,
+    Plugin(String),
 }
 
 impl WidgetId {
-    pub const ALL: [Self; 5] = [
-        Self::Clock,
-        Self::Todos,
-        Self::Launcher,
-        Self::Clipboard,
-        Self::Files,
-    ];
+    pub fn all_builtins() -> [Self; 5] {
+        [
+            Self::Clock,
+            Self::Todos,
+            Self::Launcher,
+            Self::Clipboard,
+            Self::Files,
+        ]
+    }
 
-    pub const fn as_str(self) -> &'static str {
+    pub fn id_string(&self) -> String {
         match self {
-            Self::Clock => "clock",
-            Self::Todos => "todos",
-            Self::Launcher => "launcher",
-            Self::Clipboard => "clipboard",
-            Self::Files => "files",
+            Self::Clock => "clock".to_string(),
+            Self::Todos => "todos".to_string(),
+            Self::Launcher => "launcher".to_string(),
+            Self::Clipboard => "clipboard".to_string(),
+            Self::Files => "files".to_string(),
+            Self::Plugin(slug) => format!("{PLUGIN_WIDGET_PREFIX}{slug}"),
         }
     }
 
-    pub const fn window_label(self) -> &'static str {
+    pub fn plugin_id(&self) -> Option<&str> {
         match self {
-            Self::Clock => "widget-clock",
-            Self::Todos => "widget-todos",
-            Self::Launcher => "widget-launcher",
-            Self::Clipboard => "widget-clipboard",
-            Self::Files => "widget-files",
+            Self::Plugin(slug) => Some(slug.as_str()),
+            _ => None,
         }
     }
 
-    pub const fn title(self) -> &'static str {
+    pub fn window_label(&self) -> String {
         match self {
-            Self::Clock => "DeskDock · 时钟问候",
-            Self::Todos => "DeskDock · 待办与便签",
-            Self::Launcher => "DeskDock · 快捷指令",
-            Self::Clipboard => "DeskDock · 最近剪贴板",
-            Self::Files => "DeskDock · 常用文件",
+            Self::Clock => "widget-clock".to_string(),
+            Self::Todos => "widget-todos".to_string(),
+            Self::Launcher => "widget-launcher".to_string(),
+            Self::Clipboard => "widget-clipboard".to_string(),
+            Self::Files => "widget-files".to_string(),
+            Self::Plugin(slug) => format!("widget-plugin-{slug}"),
+        }
+    }
+
+    pub fn default_title(&self) -> String {
+        match self {
+            Self::Clock => "DeskDock · 时钟问候".to_string(),
+            Self::Todos => "DeskDock · 待办与便签".to_string(),
+            Self::Launcher => "DeskDock · 快捷指令".to_string(),
+            Self::Clipboard => "DeskDock · 最近剪贴板".to_string(),
+            Self::Files => "DeskDock · 常用文件".to_string(),
+            Self::Plugin(slug) => format!("DeskDock · {slug}"),
         }
     }
 
     /// Logical `(width, height)` tailored per micro-widget.
-    pub const fn default_logical_size(self) -> (u32, u32) {
+    pub const fn default_logical_size(&self) -> (u32, u32) {
         match self {
             Self::Clock => (264, 148),
             Self::Todos => (304, 340),
             Self::Launcher => (304, 276),
             Self::Clipboard => (304, 320),
             Self::Files => (304, 296),
+            Self::Plugin(_) => (320, 360),
         }
     }
 
-    pub const fn stagger_index(self) -> i32 {
+    pub fn stagger_index(&self) -> i32 {
         match self {
             Self::Clock => 0,
             Self::Todos => 1,
             Self::Launcher => 2,
             Self::Clipboard => 3,
             Self::Files => 4,
+            Self::Plugin(slug) => {
+                let sum: usize = slug.bytes().map(usize::from).sum();
+                5 + (sum % 5) as i32
+            }
+        }
+    }
+}
+
+impl Serialize for WidgetId {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&self.id_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for WidgetId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        match raw.as_str() {
+            "clock" => Ok(Self::Clock),
+            "todos" => Ok(Self::Todos),
+            "launcher" => Ok(Self::Launcher),
+            "clipboard" => Ok(Self::Clipboard),
+            "files" => Ok(Self::Files),
+            other => {
+                if let Some(slug) = other.strip_prefix(PLUGIN_WIDGET_PREFIX) {
+                    validate_plugin_id(slug).map_err(|_| {
+                        de::Error::custom(format!("invalid plugin widget id: {raw}"))
+                    })?;
+                    Ok(Self::Plugin(slug.to_string()))
+                } else {
+                    Err(de::Error::custom(format!("unknown widget id: {raw}")))
+                }
+            }
         }
     }
 }

@@ -21,9 +21,11 @@ pub async fn widget_open(
 ) -> AppResult<DesktopWidgetState> {
     let widgets = widgets.inner().clone();
     let theme = dock.snapshot().theme;
-    tauri::async_runtime::spawn_blocking(move || widgets.open_widget(&app, widget_id, layer, theme))
-        .await
-        .map_err(|e| AppError::TaskJoin(e.to_string()))?
+    tauri::async_runtime::spawn_blocking(move || {
+        widgets.open_widget(&app, &widget_id, layer, theme)
+    })
+    .await
+    .map_err(|e| AppError::TaskJoin(e.to_string()))?
 }
 
 #[tauri::command]
@@ -33,7 +35,7 @@ pub async fn widget_close(
     widget_id: WidgetId,
 ) -> AppResult<()> {
     let widgets = widgets.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || widgets.close_widget(&app, widget_id))
+    tauri::async_runtime::spawn_blocking(move || widgets.close_widget(&app, &widget_id))
         .await
         .map_err(|e| AppError::TaskJoin(e.to_string()))
 }
@@ -59,9 +61,9 @@ pub async fn widget_set_layer(
 ) -> AppResult<DesktopWidgetState> {
     let widgets = widgets.inner().clone();
     let theme = dock.snapshot().theme;
-    tauri::async_runtime::spawn_blocking(move || widgets.set_layer(&app, widget_id, layer, theme))
+    tauri::async_runtime::spawn_blocking(move || widgets.set_layer(&app, &widget_id, layer, theme))
         .await
-        .map_err(|e| AppError::TaskJoin(e.to_string()))
+        .map_err(|e| AppError::TaskJoin(e.to_string()))?
 }
 
 #[tauri::command]
@@ -72,14 +74,14 @@ pub async fn widget_set_opacity(
     opacity: f64,
 ) -> AppResult<DesktopWidgetState> {
     let widgets = widgets.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || widgets.set_opacity(&app, widget_id, opacity))
+    tauri::async_runtime::spawn_blocking(move || widgets.set_opacity(&app, &widget_id, opacity))
         .await
-        .map_err(|e| AppError::TaskJoin(e.to_string()))
+        .map_err(|e| AppError::TaskJoin(e.to_string()))?
 }
 
 #[tauri::command]
 pub fn widget_begin_drag(app: AppHandle, widget_id: WidgetId) {
-    DesktopWidgetService::begin_drag(&app, widget_id);
+    DesktopWidgetService::begin_drag(&app, &widget_id);
 }
 
 #[tauri::command]
@@ -89,7 +91,7 @@ pub fn widget_begin_resize(
     widget_id: WidgetId,
     direction: ResizeDirection,
 ) {
-    widgets.begin_resize(&app, widget_id, direction);
+    widgets.begin_resize(&app, &widget_id, direction);
 }
 
 #[tauri::command]
@@ -98,7 +100,7 @@ pub fn widget_update_resize(
     widgets: State<'_, DesktopWidgetService>,
     widget_id: WidgetId,
 ) {
-    widgets.update_resize(&app, widget_id);
+    widgets.update_resize(&app, &widget_id);
 }
 
 #[tauri::command]
@@ -109,7 +111,7 @@ pub async fn widget_end_resize(
 ) -> AppResult<()> {
     let widgets = widgets.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        widgets.end_resize(&app, widget_id);
+        widgets.end_resize(&app, &widget_id);
     })
     .await
     .map_err(|e| AppError::TaskJoin(e.to_string()))
@@ -123,7 +125,7 @@ pub async fn widget_persist_bounds(
 ) -> AppResult<()> {
     let widgets = widgets.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        widgets.persist_bounds(&app, widget_id);
+        widgets.persist_bounds(&app, &widget_id);
     })
     .await
     .map_err(|e| AppError::TaskJoin(e.to_string()))
@@ -136,7 +138,7 @@ pub fn widget_set_focusable(
     widget_id: WidgetId,
     focusable: bool,
 ) {
-    widgets.set_focusable(&app, widget_id, focusable);
+    widgets.set_focusable(&app, &widget_id, focusable);
 }
 
 #[tauri::command]

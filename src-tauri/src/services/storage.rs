@@ -286,6 +286,16 @@ impl StorageService {
         write_bytes_atomic(&target, &serialized, WriteDurability::Normal)
     }
 
+    pub fn delete_module_data(&self, module_id: &str) -> AppResult<()> {
+        let target = self.module_file_path(module_id)?;
+        let lock = self.key_lock(module_id);
+        let _guard = lock_unpoisoned(&lock, "module_json_delete");
+        if target.exists() {
+            fs::remove_file(&target)?;
+        }
+        Ok(())
+    }
+
     fn module_file_path(&self, module_id: &str) -> AppResult<PathBuf> {
         validate_module_id(module_id)?;
         Ok(self.modules_dir.join(format!("{module_id}.json")))
