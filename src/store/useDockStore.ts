@@ -6,6 +6,7 @@ import { storageBridge } from '@/bridge/storageBridge';
 import { getModuleById, REGISTERED_MODULES } from '@/modules/registry';
 import { useToastStore } from '@/store/useToastStore';
 import type { DockStateSnapshot, DockTheme, ResizeDirection, ShellOverlay } from '@/types/dock';
+import { fromPluginTabId } from '@/types/plugin';
 
 export type { ShellOverlay };
 
@@ -273,9 +274,11 @@ function createDockStore() {
         }
         lastConfirmedOpacity = snapshot.bgOpacity;
         const sanitizedModules = sanitizeEnabledModules(snapshot.enabledModules);
-        const nextActive = sanitizedModules.includes(state.activeModuleId)
-          ? state.activeModuleId
-          : (sanitizedModules[0] ?? FALLBACK_MODULE_ID);
+        const nextActive =
+          Boolean(fromPluginTabId(state.activeModuleId)) ||
+          sanitizedModules.includes(state.activeModuleId)
+            ? state.activeModuleId
+            : (sanitizedModules[0] ?? FALLBACK_MODULE_ID);
         return {
           ...snapshot,
           enabledModules: sanitizedModules,
@@ -462,7 +465,7 @@ function createDockStore() {
     },
 
     setActiveModuleId: (id) => {
-      if (!getModuleById(id) || !get().enabledModules.includes(id)) {
+      if (!fromPluginTabId(id) && (!getModuleById(id) || !get().enabledModules.includes(id))) {
         return;
       }
       set({ activeModuleId: id, shellOverlay: 'none' });

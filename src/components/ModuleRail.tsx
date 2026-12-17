@@ -2,7 +2,9 @@ import { Blocks } from 'lucide-react';
 import { memo, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
 
 import type { ShellOverlay } from '@/types/dock';
+import { canAcceptTransfer, isDropAppId } from '@/types/drag';
 import type { DockModuleDefinition } from '@/types/module';
+import { useDragTransferState } from '@/utils/dragTransferBus';
 
 const RAIL_ITEM_HEIGHT = 32;
 const RAIL_ITEM_GAP = 6;
@@ -36,6 +38,7 @@ export const ModuleRail = memo(function ModuleRail({
   onToggleModuleManager,
 }: ModuleRailProps) {
   const moduleManagerOpen = shellOverlay === 'modules';
+  const transferState = useDragTransferState();
   const [dragState, setDragState] = useState<RailDragState | null>(null);
   const settleTimerRef = useRef<number | undefined>(undefined);
   const activeRailDragCleanupRef = useRef<(() => void) | null>(null);
@@ -56,7 +59,7 @@ export const ModuleRail = memo(function ModuleRail({
     index: number,
     moduleId: string,
   ) => {
-    if (e.button !== 0 || dragState?.settling) {
+    if (e.button !== 0 || dragState?.settling || moduleId.startsWith('plugin:')) {
       return;
     }
     activeRailDragCleanupRef.current?.();
@@ -235,13 +238,26 @@ export const ModuleRail = memo(function ModuleRail({
               : 'transform 200ms var(--ease-spring)'
             : undefined;
 
+          const dropAppId = isDropAppId(mod.id) ? mod.id : undefined;
+          const canDropHere = Boolean(
+            dropAppId &&
+            transferState.active &&
+            canAcceptTransfer(dropAppId, transferState.payload),
+          );
+          const isDropHovered = Boolean(dropAppId && transferState.hoveredApp === dropAppId);
+
           return (
             <button
               key={mod.id}
               type="button"
+              data-drop-app={dropAppId}
               aria-label={mod.name}
               aria-current={active ? 'page' : undefined}
-              title={`${mod.name}（按住上下拖动排序）`}
+              title={
+                mod.id.startsWith('plugin:')
+                  ? `${mod.name}（商店扩展）`
+                  : `${mod.name}（按住上下拖动排序）`
+              }
               onPointerDown={(e) => handleRailPointerDown(e, idx, mod.id)}
               onClick={() => {
                 if (suppressClickRef.current) {
@@ -251,22 +267,34 @@ export const ModuleRail = memo(function ModuleRail({
               }}
               className={`fluent-icon-btn relative flex h-8 w-8 items-center justify-center rounded-xl ${
                 isDragged ? 'z-20 cursor-grabbing' : 'z-10 cursor-pointer'
-              }`}
+              } ${isDropHovered ? 'scale-110' : ''}`}
               style={{
                 transform,
                 transition,
-                ...(active
+                ...(isDropHovered
                   ? {
-                      background: 'var(--accent-soft)',
-                      color: 'var(--accent)',
-                      boxShadow: isDragged ? 'var(--shadow-card-hover)' : 'var(--shadow-card)',
+                      background: 'var(--accent)',
+                      color: '#ffffff',
+                      boxShadow: '0 0 0 2px var(--accent-ring)',
                     }
-                  : isDragged
+                  : canDropHere
                     ? {
-                        background: 'var(--surface-card-hover)',
-                        boxShadow: 'var(--shadow-card-hover)',
+                        background: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                        boxShadow: '0 0 0 1px var(--accent-ring)',
                       }
-                    : undefined),
+                    : active
+                      ? {
+                          background: 'var(--accent-soft)',
+                          color: 'var(--accent)',
+                          boxShadow: isDragged ? 'var(--shadow-card-hover)' : 'var(--shadow-card)',
+                        }
+                      : isDragged
+                        ? {
+                            background: 'var(--surface-card-hover)',
+                            boxShadow: 'var(--shadow-card-hover)',
+                          }
+                        : undefined),
               }}
             >
               {active && !dragState ? (
