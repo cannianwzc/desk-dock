@@ -63,7 +63,7 @@ pub async fn widget_set_layer(
     let theme = dock.snapshot().theme;
     tauri::async_runtime::spawn_blocking(move || widgets.set_layer(&app, &widget_id, layer, theme))
         .await
-        .map_err(|e| AppError::TaskJoin(e.to_string()))?
+        .map_err(|e| AppError::TaskJoin(e.to_string()))
 }
 
 #[tauri::command]
@@ -76,7 +76,7 @@ pub async fn widget_set_opacity(
     let widgets = widgets.inner().clone();
     tauri::async_runtime::spawn_blocking(move || widgets.set_opacity(&app, &widget_id, opacity))
         .await
-        .map_err(|e| AppError::TaskJoin(e.to_string()))?
+        .map_err(|e| AppError::TaskJoin(e.to_string()))
 }
 
 #[tauri::command]
