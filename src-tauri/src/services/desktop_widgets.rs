@@ -13,6 +13,7 @@ use crate::models::dock::{DockTheme, ResizeDirection};
 use crate::models::widget::{DesktopWidgetState, WidgetId, WidgetLayer};
 use crate::platform;
 use crate::services::dock::geometry::{compute_resized_rect, ResizeLimits, WindowRect, WorkArea};
+use crate::services::plugin_store::PluginStoreService;
 use crate::services::storage::StorageService;
 
 pub const WIDGETS_CHANGED_EVENT: &str = "widgets://changed";
@@ -79,7 +80,7 @@ fn compute_initial_physical_rect(state: &DesktopWidgetState, scale: f64) -> Wind
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct ActiveWidgetResize {
     widget_id: WidgetId,
     dir: ResizeDirection,
@@ -104,9 +105,10 @@ pub struct DesktopWidgetService {
 
 impl DesktopWidgetService {
     pub fn new(storage: StorageService) -> Self {
-        let mut map = HashMap::with_capacity(WidgetId::ALL.len());
-        for id in WidgetId::ALL {
-            map.insert(id, DesktopWidgetState::default_for(id));
+        let builtins = WidgetId::all_builtins();
+        let mut map = HashMap::with_capacity(builtins.len());
+        for id in builtins {
+            map.insert(id.clone(), DesktopWidgetState::default_for(id));
         }
 
         if let Ok(Some(saved)) =
@@ -128,7 +130,7 @@ impl DesktopWidgetService {
                 } else {
                     item.height.clamp(MIN_WIDGET_H, MAX_WIDGET_H)
                 };
-                map.insert(item.widget_id, item);
+                map.insert(item.widget_id.clone(), item);
             }
         }
 
@@ -146,10 +148,20 @@ impl DesktopWidgetService {
 
     pub fn list_states(&self) -> Vec<DesktopWidgetState> {
         let guard = lock_unpoisoned(&self.states, "widgets_list");
-        WidgetId::ALL
-            .iter()
-            .filter_map(|id| guard.get(id).cloned())
-            .collect()
+        let mut result = Vec::with_capacity(guard.len());
+        for id in WidgetId::all_builtins() {
+            if let Some(st) = guard.get(&id) {
+                result.push(st.clone());
+            }
+        }
+        let mut plugin_states: Vec<DesktopWidgetState> = guard
+            .values()
+            .filter(|st| st.widget_id.plugin_id().is_some())
+            .cloned()
+            .collect();
+        plugin_states.sort_by_key(|a| a.widget_id.id_string());
+        result.extend(plugin_states);
+        result
     }
 
     fn persist_and_emit(&self, app: &AppHandle) {
@@ -169,11 +181,10 @@ impl DesktopWidgetService {
     pub fn restore_open_widgets_async(&self, app: AppHandle, theme: DockTheme) {
         let to_open: Vec<(WidgetId, WidgetLayer)> = {
             let guard = lock_unpoisoned(&self.states, "widgets_restore");
-            WidgetId::ALL
-                .iter()
-                .filter_map(|id| guard.get(id))
+            guard
+                .values()
                 .filter(|s| s.open)
-                .map(|s| (s.widget_id, s.layer))
+                .map(|s| (s.widget_id.clone(), s.layer))
                 .collect()
         };
         if to_open.is_empty() {
@@ -189,26 +200,53 @@ impl DesktopWidgetService {
                     if service.shutting_down.load(Ordering::Acquire) {
                         break;
                     }
-                    if let Err(err) = service.open_widget(&app, id, Some(layer), theme) {
-                        tracing::warn!(widget = id.as_str(), error = %err, "Failed to restore desktop widget");
+                    if let Err(err) = service.open_widget(&app, &id, Some(layer), theme) {
+                        tracing::warn!(
+                            widget = %id.id_string(),
+                            error = %err,
+                            "Failed to restore desktop widget"
+                        );
                     }
                 }
             });
     }
 
+    fn resolve_widget_title(app: &AppHandle, widget_id: &WidgetId) -> AppResult<String> {
+        let Some(plugin_id) = widget_id.plugin_id() else {
+            return Ok(widget_id.default_title());
+        };
+        let Some(store) = app.try_state::<PluginStoreService>() else {
+            return Err(AppError::Message("插件服务尚未就绪".to_string()));
+        };
+        let installed = store.list_installed()?;
+        let Some(record) = installed.into_iter().find(|p| p.id == plugin_id) else {
+            return Err(AppError::Validation(format!(
+                "扩展模块「{plugin_id}」未安装或已卸载"
+            )));
+        };
+        if !record.enabled {
+            return Err(AppError::Validation(format!(
+                "扩展模块「{}」已停止，请先启用后再固定到桌面",
+                record.manifest.name
+            )));
+        }
+        Ok(format!("DeskDock · {}", record.manifest.name))
+    }
+
     pub fn open_widget(
         &self,
         app: &AppHandle,
-        widget_id: WidgetId,
+        widget_id: &WidgetId,
         requested_layer: Option<WidgetLayer>,
         theme: DockTheme,
     ) -> AppResult<DesktopWidgetState> {
+        let window_title = Self::resolve_widget_title(app, widget_id)?;
         let label = widget_id.window_label();
         let state = {
             let mut guard = lock_unpoisoned(&self.states, "widgets_open");
             let entry = guard
-                .entry(widget_id)
-                .or_insert_with(|| DesktopWidgetState::default_for(widget_id));
+                .entry(widget_id.clone())
+                .or_insert_with(|| DesktopWidgetState::default_for(widget_id.clone()));
             if let Some(layer) = requested_layer {
                 entry.layer = layer;
             }
@@ -216,7 +254,7 @@ impl DesktopWidgetService {
             entry.clone()
         };
 
-        if let Some(existing) = app.get_webview_window(label) {
+        if let Some(existing) = app.get_webview_window(&label) {
             let topmost = state.layer == WidgetLayer::Topmost;
             let _ = existing.set_always_on_top(topmost);
             let _ = platform::apply_widget_window_appearance(&existing, theme, !topmost);
@@ -229,11 +267,11 @@ impl DesktopWidgetService {
             return Ok(state);
         }
 
-        let url_path = format!("index.html?widget={}", widget_id.as_str());
+        let url_path = format!("index.html?widget={}", widget_id.id_string());
         let topmost = state.layer == WidgetLayer::Topmost;
 
-        let win = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url_path.into()))
-            .title(widget_id.title())
+        let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url_path.into()))
+            .title(window_title)
             .inner_size(f64::from(state.width), f64::from(state.height))
             .decorations(false)
             .transparent(true)
@@ -267,17 +305,17 @@ impl DesktopWidgetService {
 
         {
             let mut guard = lock_unpoisoned(&self.states, "widgets_open_pos");
-            if let Some(entry) = guard.get_mut(&widget_id) {
+            if let Some(entry) = guard.get_mut(widget_id) {
                 entry.x = Some(rect.x);
                 entry.y = Some(rect.y);
             }
         }
 
-        self.attach_widget_window_events(app, &win, widget_id);
+        self.attach_widget_window_events(app, &win, widget_id.clone());
 
         self.persist_and_emit(app);
         let updated = lock_unpoisoned(&self.states, "widgets_open_ret")
-            .get(&widget_id)
+            .get(widget_id)
             .cloned()
             .unwrap_or(state);
         Ok(updated)
@@ -308,6 +346,7 @@ impl DesktopWidgetService {
                 {
                     let svc_debounced = svc_for_events.clone();
                     let app_debounced = app_for_events.clone();
+                    let widget_id_debounced = widget_id.clone();
                     tauri::async_runtime::spawn_blocking(move || loop {
                         let seen = svc_debounced.move_seq.load(Ordering::Acquire);
                         thread::sleep(Duration::from_millis(260));
@@ -328,7 +367,7 @@ impl DesktopWidgetService {
                             {
                                 continue;
                             }
-                            svc_debounced.persist_bounds(&app_debounced, widget_id);
+                            svc_debounced.persist_bounds(&app_debounced, &widget_id_debounced);
                             return;
                         }
                     });
@@ -347,17 +386,33 @@ impl DesktopWidgetService {
         });
     }
 
-    pub fn close_widget(&self, app: &AppHandle, widget_id: WidgetId) {
+    pub fn close_widget(&self, app: &AppHandle, widget_id: &WidgetId) {
         {
             let mut guard = lock_unpoisoned(&self.states, "widgets_close");
-            if let Some(entry) = guard.get_mut(&widget_id) {
+            if let Some(entry) = guard.get_mut(widget_id) {
                 entry.open = false;
             }
         }
-        if let Some(win) = app.get_webview_window(widget_id.window_label()) {
+        let label = widget_id.window_label();
+        if let Some(win) = app.get_webview_window(&label) {
             let _ = win.close();
         }
         self.persist_and_emit(app);
+    }
+
+    pub fn remove_plugin_widget(&self, app: &AppHandle, plugin_id: &str) {
+        let widget_id = WidgetId::Plugin(plugin_id.to_string());
+        let label = widget_id.window_label();
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.close();
+        }
+        let removed = {
+            let mut guard = lock_unpoisoned(&self.states, "widgets_remove_plugin");
+            guard.remove(&widget_id).is_some()
+        };
+        if removed {
+            self.persist_and_emit(app);
+        }
     }
 
     pub fn close_all_widgets(&self, app: &AppHandle) {
@@ -371,8 +426,8 @@ impl DesktopWidgetService {
                 }
             }
         }
-        for id in WidgetId::ALL {
-            if let Some(win) = app.get_webview_window(id.window_label()) {
+        for (label, win) in app.webview_windows() {
+            if label.starts_with("widget-") {
                 let _ = win.close();
                 any_open = true;
             }
@@ -385,20 +440,21 @@ impl DesktopWidgetService {
     pub fn set_layer(
         &self,
         app: &AppHandle,
-        widget_id: WidgetId,
+        widget_id: &WidgetId,
         layer: WidgetLayer,
         theme: DockTheme,
     ) -> DesktopWidgetState {
         let updated = {
             let mut guard = lock_unpoisoned(&self.states, "widgets_set_layer");
             let entry = guard
-                .entry(widget_id)
-                .or_insert_with(|| DesktopWidgetState::default_for(widget_id));
+                .entry(widget_id.clone())
+                .or_insert_with(|| DesktopWidgetState::default_for(widget_id.clone()));
             entry.layer = layer;
             entry.clone()
         };
 
-        if let Some(win) = app.get_webview_window(widget_id.window_label()) {
+        let label = widget_id.window_label();
+        if let Some(win) = app.get_webview_window(&label) {
             let topmost = layer == WidgetLayer::Topmost;
             let _ = win.set_always_on_top(topmost);
             let win_clone = win.clone();
@@ -418,15 +474,15 @@ impl DesktopWidgetService {
     pub fn set_opacity(
         &self,
         app: &AppHandle,
-        widget_id: WidgetId,
+        widget_id: &WidgetId,
         opacity: f64,
     ) -> DesktopWidgetState {
         let clamped = clamp_opacity(opacity);
         let updated = {
             let mut guard = lock_unpoisoned(&self.states, "widgets_set_opacity");
             let entry = guard
-                .entry(widget_id)
-                .or_insert_with(|| DesktopWidgetState::default_for(widget_id));
+                .entry(widget_id.clone())
+                .or_insert_with(|| DesktopWidgetState::default_for(widget_id.clone()));
             entry.opacity = clamped;
             entry.clone()
         };
@@ -434,14 +490,16 @@ impl DesktopWidgetService {
         updated
     }
 
-    pub fn begin_drag(app: &AppHandle, widget_id: WidgetId) {
-        if let Some(win) = app.get_webview_window(widget_id.window_label()) {
+    pub fn begin_drag(app: &AppHandle, widget_id: &WidgetId) {
+        let label = widget_id.window_label();
+        if let Some(win) = app.get_webview_window(&label) {
             let _ = win.start_dragging();
         }
     }
 
-    pub fn begin_resize(&self, app: &AppHandle, widget_id: WidgetId, dir: ResizeDirection) {
-        let Some(win) = app.get_webview_window(widget_id.window_label()) else {
+    pub fn begin_resize(&self, app: &AppHandle, widget_id: &WidgetId, dir: ResizeDirection) {
+        let label = widget_id.window_label();
+        let Some(win) = app.get_webview_window(&label) else {
             return;
         };
         let (Some(start_cursor), Some(start_rect)) =
@@ -452,7 +510,7 @@ impl DesktopWidgetService {
         let work = platform::get_work_area_for_window(&win);
         let scale = win.scale_factor().unwrap_or(1.0);
         *lock_unpoisoned(&self.active_resize, "widget_resize_begin") = Some(ActiveWidgetResize {
-            widget_id,
+            widget_id: widget_id.clone(),
             dir,
             start_cursor,
             start_rect,
@@ -462,8 +520,9 @@ impl DesktopWidgetService {
         });
     }
 
-    pub fn update_resize(&self, app: &AppHandle, widget_id: WidgetId) {
-        let Some(win) = app.get_webview_window(widget_id.window_label()) else {
+    pub fn update_resize(&self, app: &AppHandle, widget_id: &WidgetId) {
+        let label = widget_id.window_label();
+        let Some(win) = app.get_webview_window(&label) else {
             return;
         };
         let Some((cx, cy)) = platform::get_cursor_pos() else {
@@ -474,7 +533,7 @@ impl DesktopWidgetService {
             let Some(session) = guard.as_mut() else {
                 return;
             };
-            if session.widget_id != widget_id {
+            if &session.widget_id != widget_id {
                 return;
             }
             let s = session.scale.max(0.5);
@@ -503,10 +562,10 @@ impl DesktopWidgetService {
         platform::set_window_bounds(&win, next_rect);
     }
 
-    pub fn end_resize(&self, app: &AppHandle, widget_id: WidgetId) {
+    pub fn end_resize(&self, app: &AppHandle, widget_id: &WidgetId) {
         let session = {
             let mut guard = lock_unpoisoned(&self.active_resize, "widget_resize_end");
-            if guard.as_ref().is_some_and(|s| s.widget_id == widget_id) {
+            if guard.as_ref().is_some_and(|s| &s.widget_id == widget_id) {
                 guard.take()
             } else {
                 None
@@ -515,7 +574,8 @@ impl DesktopWidgetService {
         let Some(session) = session else {
             return;
         };
-        if let Some(win) = app.get_webview_window(widget_id.window_label()) {
+        let label = widget_id.window_label();
+        if let Some(win) = app.get_webview_window(&label) {
             let final_rect = platform::get_window_rect(&win).unwrap_or(session.last_rect);
             let safe_scale = session.scale.max(0.5);
             let logical_w = ((f64::from(final_rect.w) / safe_scale).round() as u32)
@@ -524,7 +584,7 @@ impl DesktopWidgetService {
                 .clamp(MIN_WIDGET_H, MAX_WIDGET_H);
             let layer = {
                 let mut guard = lock_unpoisoned(&self.states, "widget_resize_commit");
-                if let Some(entry) = guard.get_mut(&widget_id) {
+                if let Some(entry) = guard.get_mut(widget_id) {
                     entry.x = Some(final_rect.x);
                     entry.y = Some(final_rect.y);
                     entry.width = logical_w;
@@ -543,25 +603,21 @@ impl DesktopWidgetService {
         if self.shutting_down.load(Ordering::Acquire) {
             return;
         }
-        let desktop_ids: Vec<WidgetId> = {
+        let desktop_labels: Vec<String> = {
             let guard = lock_unpoisoned(&self.states, "widgets_restore_desktop");
-            WidgetId::ALL
-                .iter()
-                .copied()
-                .filter(|id| {
-                    guard
-                        .get(id)
-                        .is_some_and(|s| s.open && s.layer == WidgetLayer::Desktop)
-                })
+            guard
+                .values()
+                .filter(|s| s.open && s.layer == WidgetLayer::Desktop)
+                .map(|s| s.widget_id.window_label())
                 .collect()
         };
-        if desktop_ids.is_empty() {
+        if desktop_labels.is_empty() {
             return;
         }
         let app_clone = app.clone();
         let _ = app.run_on_main_thread(move || {
-            for id in desktop_ids {
-                if let Some(win) = app_clone.get_webview_window(id.window_label()) {
+            for label in desktop_labels {
+                if let Some(win) = app_clone.get_webview_window(&label) {
                     platform::ensure_desktop_widget_visible(&win);
                 }
             }
@@ -584,35 +640,36 @@ impl DesktopWidgetService {
     #[cfg(not(windows))]
     fn ensure_show_desktop_guard(&self, _app: &AppHandle) {}
 
-    pub fn persist_bounds(&self, app: &AppHandle, widget_id: WidgetId) {
-        if let Some(win) = app.get_webview_window(widget_id.window_label()) {
+    pub fn persist_bounds(&self, app: &AppHandle, widget_id: &WidgetId) {
+        let label = widget_id.window_label();
+        if let Some(win) = app.get_webview_window(&label) {
             if let Some(rect) = platform::get_window_rect(&win) {
                 let mut guard = lock_unpoisoned(&self.states, "widgets_persist_bounds");
-                if let Some(entry) = guard.get_mut(&widget_id) {
+                if let Some(entry) = guard.get_mut(widget_id) {
                     entry.x = Some(rect.x);
                     entry.y = Some(rect.y);
                 }
             }
             let layer = lock_unpoisoned(&self.states, "widgets_layer_check")
-                .get(&widget_id)
+                .get(widget_id)
                 .map_or(WidgetLayer::Desktop, |s| s.layer);
             platform::apply_widget_window_layer(&win, layer == WidgetLayer::Topmost);
         }
         self.persist_and_emit(app);
     }
 
-    pub fn set_focusable(&self, app: &AppHandle, widget_id: WidgetId, focusable: bool) {
+    pub fn set_focusable(&self, app: &AppHandle, widget_id: &WidgetId, focusable: bool) {
         let label = widget_id.window_label();
-        platform::set_labeled_window_focusable_on_main_thread(app, label, focusable);
+        platform::set_labeled_window_focusable_on_main_thread(app, &label, focusable);
         // When a desktop-layered widget finishes text input, re-assert HWND_BOTTOM so it never
         // remains floating above regular application windows.
         if !focusable {
             let layer = lock_unpoisoned(&self.states, "widgets_focus_layer")
-                .get(&widget_id)
+                .get(widget_id)
                 .map_or(WidgetLayer::Desktop, |s| s.layer);
             if layer == WidgetLayer::Desktop {
                 let app_clone = app.clone();
-                let target_label = label.to_string();
+                let target_label = label;
                 let _ = app.run_on_main_thread(move || {
                     if let Some(win) = app_clone.get_webview_window(&target_label) {
                         platform::apply_widget_window_layer(&win, false);
@@ -647,8 +704,13 @@ impl DesktopWidgetService {
                 }
             }
         }
-        for id in WidgetId::ALL {
-            if let Some(win) = app.get_webview_window(id.window_label()) {
+        let ids: Vec<WidgetId> = {
+            let guard = lock_unpoisoned(&self.states, "widgets_shutdown_ids");
+            guard.keys().cloned().collect()
+        };
+        for id in ids {
+            let label = id.window_label();
+            if let Some(win) = app.get_webview_window(&label) {
                 if let Some(rect) = platform::get_window_rect(&win) {
                     let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
                     let mut guard = lock_unpoisoned(&self.states, "widgets_shutdown_pos");
@@ -720,10 +782,8 @@ unsafe extern "system" fn show_desktop_event_proc(
 
     if event == EVENT_SYSTEM_MINIMIZESTART {
         // Only act when one of our own desktop widget HWNDs is being minimized (e.g. Win+D).
-        let is_own_widget = WidgetId::ALL.iter().any(|id| {
-            app.get_webview_window(id.window_label())
-                .and_then(|w| w.hwnd().ok())
-                .is_some_and(|h| h.0 == hwnd)
+        let is_own_widget = app.webview_windows().iter().any(|(label, win)| {
+            label.starts_with("widget-") && win.hwnd().is_ok_and(|h| h.0 == hwnd)
         });
         if !is_own_widget {
             return;
@@ -800,7 +860,19 @@ mod tests {
     fn widget_id_serialization_and_labels_are_strict() {
         let parsed: WidgetId = serde_json::from_str("\"todos\"").expect("todos should parse");
         assert_eq!(parsed.window_label(), "widget-todos");
+
+        let plugin: WidgetId =
+            serde_json::from_str("\"plugin:pomodoro\"").expect("plugin widget should parse");
+        assert_eq!(plugin.window_label(), "widget-plugin-pomodoro");
+        assert_eq!(plugin.plugin_id(), Some("pomodoro"));
+        assert_eq!(
+            serde_json::to_string(&plugin).expect("should serialize"),
+            "\"plugin:pomodoro\""
+        );
+
         assert!(serde_json::from_str::<WidgetId>("\"../evil\"").is_err());
+        assert!(serde_json::from_str::<WidgetId>("\"plugin:../evil\"").is_err());
+        assert!(serde_json::from_str::<WidgetId>("\"plugin:Upper\"").is_err());
     }
 
     #[test]
