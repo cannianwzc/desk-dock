@@ -5,6 +5,7 @@ import { clipboardBridge } from '@/bridge/clipboardBridge';
 import { toBridgeError } from '@/bridge/runtime';
 import { storageBridge } from '@/bridge/storageBridge';
 import type { WidgetComponentProps } from '@/types/widget';
+import { startCrossAppDrag } from '@/utils/dragTransferBus';
 import { useWidgetSettings } from './useWidgetSettings';
 
 interface StoredClipEntry {
@@ -29,6 +30,7 @@ const EMPTY_CLIP: StoredClipboardData = { version: 1, entries: [] };
 export const ClipboardWidget = memo(function ClipboardWidget({
   mode,
   size,
+  acquireDragLock,
   notify,
 }: WidgetComponentProps) {
   const { values } = useWidgetSettings('clipboard');
@@ -117,20 +119,53 @@ export const ClipboardWidget = memo(function ClipboardWidget({
         const preview = isImage
           ? `截图 ${entry.imageWidth && entry.imageHeight ? `${entry.imageWidth}×${entry.imageHeight}` : ''}`
           : entry.text.slice(0, 120).replace(/\s+/g, ' ');
+        const runClick = () => {
+          void (clickAction === 'copy' ? handleCopy(entry) : handlePaste(entry));
+        };
+        const isUrlEntry = Boolean(entry.isUrl || /^https?:\/\/\S+$/i.test(entry.text.trim()));
+        const canDragOut = mode === 'dashboard' && !isImage && entry.text.trim().length > 0;
         return (
           <div
             key={entry.id}
             role="button"
             tabIndex={0}
-            onClick={() => void (clickAction === 'copy' ? handleCopy(entry) : handlePaste(entry))}
+            onPointerDown={
+              canDragOut
+                ? (e) => {
+                    if (e.button !== 0) return;
+                    e.stopPropagation();
+                    e.preventDefault();
+                    startCrossAppDrag({
+                      payload: {
+                        kind: isUrlEntry ? 'url' : 'text',
+                        sourceApp: 'clipboard-history',
+                        title: preview.slice(0, 32),
+                        value: entry.text,
+                      },
+                      pointerId: e.pointerId,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      acquireDragLock,
+                      onClickFallback: runClick,
+                    });
+                  }
+                : undefined
+            }
+            onClick={canDragOut ? undefined : runClick}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                void (clickAction === 'copy' ? handleCopy(entry) : handlePaste(entry));
+                runClick();
               }
             }}
-            title={clickAction === 'copy' ? '点击复制到剪贴板' : '点击直接粘贴到当前窗口'}
-            className="group flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+            title={
+              canDragOut
+                ? `${clickAction === 'copy' ? '点击复制' : '点击直接粘贴'} · 拖动可投递到待办/快捷指令`
+                : clickAction === 'copy'
+                  ? '点击复制到剪贴板'
+                  : '点击直接粘贴到当前窗口'
+            }
+            className="group flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 transition-colors select-none hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
             style={{ background: 'var(--surface-subtle)' }}
           >
             {isImage ? (
@@ -143,6 +178,7 @@ export const ClipboardWidget = memo(function ClipboardWidget({
               type="button"
               aria-label="仅复制"
               title="仅复制"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 void handleCopy(entry);

@@ -5,6 +5,7 @@ import { fsBridge } from '@/bridge/fsBridge';
 import { toBridgeError } from '@/bridge/runtime';
 import { storageBridge } from '@/bridge/storageBridge';
 import type { WidgetComponentProps } from '@/types/widget';
+import { startCrossAppDrag } from '@/utils/dragTransferBus';
 import { useWidgetSettings } from './useWidgetSettings';
 
 interface StoredShelfItem {
@@ -24,7 +25,12 @@ interface StoredShelfData {
 const SHELF_MODULE_ID = 'file-shelf';
 const EMPTY_SHELF: StoredShelfData = { version: 1, activeGroupId: 'inbox', items: [] };
 
-export const FilesWidget = memo(function FilesWidget({ mode, size, notify }: WidgetComponentProps) {
+export const FilesWidget = memo(function FilesWidget({
+  mode,
+  size,
+  acquireDragLock,
+  notify,
+}: WidgetComponentProps) {
   const { values } = useWidgetSettings('files');
   const scope = values.scope === 'all' ? 'all' : 'activeGroup';
   const configuredMax = typeof values.maxItems === 'number' ? values.maxItems : 6;
@@ -100,13 +106,37 @@ export const FilesWidget = memo(function FilesWidget({ mode, size, notify }: Wid
     <div className={`grid gap-1.5 ${cols}`}>
       {shown.map((item) => {
         const iconUrl = Object.hasOwn(icons, item.path) ? icons[item.path] : undefined;
+        const canDragOut = mode === 'dashboard';
         return (
           <button
             key={item.id}
             type="button"
-            onClick={() => void handleOpen(item)}
-            title={`打开 ${item.name}\n${item.path}`}
-            className="fluent-pill flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-left"
+            onPointerDown={
+              canDragOut
+                ? (e) => {
+                    if (e.button !== 0) return;
+                    e.stopPropagation();
+                    e.preventDefault();
+                    startCrossAppDrag({
+                      payload: {
+                        kind: 'file',
+                        sourceApp: 'file-shelf',
+                        title: item.name,
+                        value: item.path,
+                        meta: { isDir: item.isDir },
+                      },
+                      pointerId: e.pointerId,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      acquireDragLock,
+                      onClickFallback: () => void handleOpen(item),
+                    });
+                  }
+                : undefined
+            }
+            onClick={canDragOut ? undefined : () => void handleOpen(item)}
+            title={`打开 ${item.name}${canDragOut ? ' · 拖动可生成快捷指令或待办' : ''}\n${item.path}`}
+            className="fluent-pill flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-left select-none"
             style={{
               background: 'var(--surface-subtle)',
               color: 'var(--text-primary)',

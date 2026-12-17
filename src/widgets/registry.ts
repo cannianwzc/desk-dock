@@ -1,11 +1,27 @@
 import { CheckSquare, ClipboardList, Clock, FolderKanban, Zap } from 'lucide-react';
+import { type ComponentType, createElement, memo } from 'react';
 
-import type { WidgetDefinition, WidgetId } from '@/types/widget';
+import { buildPluginGradient, resolvePluginIcon } from '@/plugins/pluginIcons';
+import {
+  type InstalledPluginRecord,
+  normalizePluginSettingsSchema,
+  toPluginTabId,
+} from '@/types/plugin';
+import {
+  fromPluginWidgetId,
+  isPluginWidgetId,
+  toPluginWidgetId,
+  type WidgetComponentProps,
+  type WidgetDefinition,
+  type WidgetId,
+} from '@/types/widget';
 import { ClipboardWidget } from './ClipboardWidget';
 import { ClockWidget } from './ClockWidget';
 import { FilesWidget } from './FilesWidget';
 import { LauncherWidget } from './LauncherWidget';
+import { PluginWidgetBody } from './PluginWidget';
 import { TodosWidget } from './TodosWidget';
+import { useInstalledPlugins } from './useInstalledPlugins';
 
 /**
  * DeskDock 统一微组件与专属设置注册中心：
@@ -251,10 +267,10 @@ export const WIDGET_REGISTRY: readonly WidgetDefinition[] = [
   },
 ];
 
-const VALID_WIDGET_IDS = new Set<string>(WIDGET_REGISTRY.map((w) => w.id));
+const VALID_BUILTIN_WIDGET_IDS = new Set<string>(WIDGET_REGISTRY.map((w) => w.id));
 
 export function isValidWidgetId(raw: string | null | undefined): raw is WidgetId {
-  return typeof raw === 'string' && VALID_WIDGET_IDS.has(raw);
+  return typeof raw === 'string' && (VALID_BUILTIN_WIDGET_IDS.has(raw) || isPluginWidgetId(raw));
 }
 
 export function getWidgetById(id: WidgetId): WidgetDefinition | undefined {
@@ -263,4 +279,59 @@ export function getWidgetById(id: WidgetId): WidgetDefinition | undefined {
 
 export function getWidgetByModuleId(moduleId: string): WidgetDefinition | undefined {
   return WIDGET_REGISTRY.find((w) => w.targetModuleId === moduleId);
+}
+
+const pluginComponentCache = new Map<string, ComponentType<WidgetComponentProps>>();
+
+function getPluginWidgetComponent(pluginId: string): ComponentType<WidgetComponentProps> {
+  const existing = pluginComponentCache.get(pluginId);
+  if (existing) {
+    return existing;
+  }
+  const BoundPluginWidget = memo(function BoundPluginWidget(props: WidgetComponentProps) {
+    const { plugins } = useInstalledPlugins();
+    const plugin = plugins.find((item) => item.id === pluginId && item.enabled);
+    if (!plugin) {
+      return null;
+    }
+    return createElement(PluginWidgetBody, { ...props, plugin });
+  });
+  BoundPluginWidget.displayName = `PluginWidget(${pluginId})`;
+  pluginComponentCache.set(pluginId, BoundPluginWidget);
+  return BoundPluginWidget;
+}
+
+export function createPluginWidgetDefinition(plugin: InstalledPluginRecord): WidgetDefinition {
+  return {
+    id: toPluginWidgetId(plugin.id),
+    name: plugin.manifest.name,
+    description: plugin.manifest.description,
+    defaultSize: 'full',
+    targetModuleId: toPluginTabId(plugin.id),
+    accentGradient: buildPluginGradient(
+      plugin.manifest.accentColor,
+      plugin.manifest.accentGradient,
+    ),
+    icon: resolvePluginIcon(plugin.manifest.iconName),
+    component: getPluginWidgetComponent(plugin.id),
+    isPlugin: true,
+    pluginId: plugin.id,
+    settingsSchema: normalizePluginSettingsSchema(plugin.manifest.settingsSchema),
+  };
+}
+
+export function resolveWidgetDefinition(
+  id: WidgetId,
+  installedPlugins: readonly InstalledPluginRecord[],
+): WidgetDefinition | undefined {
+  const builtin = getWidgetById(id);
+  if (builtin) {
+    return builtin;
+  }
+  const pluginId = fromPluginWidgetId(id);
+  if (!pluginId) {
+    return undefined;
+  }
+  const found = installedPlugins.find((item) => item.id === pluginId && item.enabled);
+  return found ? createPluginWidgetDefinition(found) : undefined;
 }
