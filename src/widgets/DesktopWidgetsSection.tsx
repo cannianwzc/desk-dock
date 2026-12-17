@@ -5,7 +5,8 @@ import { toBridgeError } from '@/bridge/runtime';
 import { widgetBridge } from '@/bridge/widgetBridge';
 import type { ToastTone } from '@/types/module';
 import type { DesktopWidgetState, WidgetId, WidgetLayer } from '@/types/widget';
-import { WIDGET_REGISTRY } from './registry';
+import { createPluginWidgetDefinition, WIDGET_REGISTRY } from './registry';
+import { useInstalledPlugins } from './useInstalledPlugins';
 
 interface DesktopWidgetsSectionProps {
   onNotify: (message: string, tone?: ToastTone, durationMs?: number) => void;
@@ -19,6 +20,12 @@ export const DesktopWidgetsSection = memo(function DesktopWidgetsSection({
   onNotify,
 }: DesktopWidgetsSectionProps) {
   const [states, setStates] = useState<DesktopWidgetState[]>([]);
+  const { enabledPlugins } = useInstalledPlugins();
+
+  const allWidgetDefs = [
+    ...WIDGET_REGISTRY,
+    ...enabledPlugins.map((plugin) => createPluginWidgetDefinition(plugin)),
+  ];
 
   useEffect(() => {
     let disposed = false;
@@ -108,7 +115,7 @@ export const DesktopWidgetsSection = memo(function DesktopWidgetsSection({
       </div>
 
       <div className="space-y-1.5">
-        {WIDGET_REGISTRY.map((def) => {
+        {allWidgetDefs.map((def) => {
           const Icon = def.icon;
           const st = stateMap.get(def.id);
           const isOpen = Boolean(st?.open);
@@ -129,6 +136,14 @@ export const DesktopWidgetsSection = memo(function DesktopWidgetsSection({
                   <Icon className="h-3.5 w-3.5" />
                 </span>
                 <span className="truncate text-[11.5px] font-medium">{def.name}</span>
+                {def.isPlugin ? (
+                  <span
+                    className="shrink-0 rounded px-1 py-px text-[9px] font-medium"
+                    style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                  >
+                    商店
+                  </span>
+                ) : null}
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">

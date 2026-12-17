@@ -14,7 +14,8 @@ import { ResizeHandles } from '@/components/ResizeHandles';
 import type { DockTheme, ResizeDirection } from '@/types/dock';
 import type { ToastTone } from '@/types/module';
 import type { WidgetId, WidgetLayer } from '@/types/widget';
-import { getWidgetById } from './registry';
+import { resolveWidgetDefinition } from './registry';
+import { useInstalledPlugins } from './useInstalledPlugins';
 
 const TEXT_INPUT_TYPES = new Set([
   '',
@@ -56,7 +57,8 @@ interface LocalToast {
 }
 
 export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
-  const def = getWidgetById(widgetId);
+  const { plugins: installedPlugins } = useInstalledPlugins();
+  const def = resolveWidgetDefinition(widgetId, installedPlugins);
   const [theme, setTheme] = useState<DockTheme>('light');
   const [nativeBackdrop, setNativeBackdrop] = useState(false);
   const [layer, setLayer] = useState<WidgetLayer>('desktop');
@@ -253,6 +255,10 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
     void widgetBridge.endResize(widgetId);
   }, [widgetId]);
 
+  const handleRequestFocus = useCallback(() => {
+    void widgetBridge.setFocusable(widgetId, true);
+  }, [widgetId]);
+
   if (!def) {
     return null;
   }
@@ -391,7 +397,10 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
           mode="desktop"
           isVisible={true}
           size="full"
+          theme={theme}
+          styleRevision={`${layer}:${bgAlpha.toFixed(2)}`}
           onOpenModule={handleOpenInMain}
+          onRequestFocus={handleRequestFocus}
           notify={notify}
         />
       </div>
