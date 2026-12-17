@@ -25,6 +25,8 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
   const [draft, setDraft] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  const isNote = kind === 'note';
+
   const commit = async () => {
     const trimmed = draft.trim();
     if (!trimmed) {
@@ -46,8 +48,19 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    // Enter 直接提交，Shift+Enter 换行（兼容中文输入法组词阶段）
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.nativeEvent.isComposing) {
+      return;
+    }
+    if (isNote) {
+      // 便签模式：Enter 正常换行，Ctrl/Cmd + Enter 保存
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        void commit();
+      }
+      return;
+    }
+    // 待办模式：Enter 快速添加，Shift + Enter 换行
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void commit();
     }
@@ -55,7 +68,8 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
 
   const handleInputResize = (el: HTMLTextAreaElement) => {
     el.style.height = 'auto';
-    el.style.height = `${Math.min(88, el.scrollHeight)}px`;
+    const maxHeight = isNote ? 180 : 88;
+    el.style.height = `${Math.min(maxHeight, el.scrollHeight)}px`;
   };
 
   const priorityMeta = PRIORITY_META[priority];
@@ -64,16 +78,16 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
   return (
     <form
       onSubmit={handleSubmit}
-      className="flex flex-col gap-1.5 rounded-xl p-2"
+      className="flex flex-col gap-1.5 rounded-xl p-2.5 transition-colors duration-150"
       style={{
-        background: 'var(--surface-input)',
-        border: '1px solid var(--border-card)',
+        background: isNote ? 'rgba(245, 158, 11, 0.08)' : 'var(--surface-input)',
+        border: isNote ? '1px solid rgba(245, 158, 11, 0.34)' : '1px solid var(--border-card)',
       }}
     >
       <textarea
         ref={textareaRef}
-        rows={1}
-        aria-label={kind === 'todo' ? '输入新待办事项' : '输入新便签内容'}
+        rows={isNote ? 4 : 1}
+        aria-label={isNote ? '输入新便签内容' : '输入新待办事项'}
         value={draft}
         onChange={(e) => {
           setDraft(e.target.value);
@@ -81,11 +95,13 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
         }}
         onKeyDown={handleKeyDown}
         placeholder={
-          kind === 'todo'
-            ? '记一条待办…（回车添加，Shift+回车换行）'
-            : '随手记一段灵感或笔记…（回车保存）'
+          isNote
+            ? '写一张便签…（回车直接换行，Ctrl+Enter 保存）'
+            : '记一条待办…（回车添加，Shift+回车换行）'
         }
-        className="desk-scroll max-h-22 w-full resize-none bg-transparent text-xs leading-relaxed focus:outline-none"
+        className={`desk-scroll w-full resize-none bg-transparent text-xs leading-relaxed focus:outline-none ${
+          isNote ? 'max-h-44 min-h-[88px]' : 'max-h-22'
+        }`}
         style={{ color: 'var(--text-primary)' }}
       />
 
@@ -100,7 +116,7 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
               onClick={() => setKind('todo')}
               className="fluent-pill inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium"
               style={
-                kind === 'todo'
+                !isNote
                   ? {
                       background: 'var(--surface-card-hover)',
                       color: 'var(--accent)',
@@ -117,10 +133,10 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
               onClick={() => setKind('note')}
               className="fluent-pill inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium"
               style={
-                kind === 'note'
+                isNote
                   ? {
-                      background: 'var(--surface-card-hover)',
-                      color: 'var(--accent)',
+                      background: 'var(--warning-soft)',
+                      color: 'var(--warning)',
                       boxShadow: 'var(--shadow-card)',
                     }
                   : { color: 'var(--text-muted)' }
@@ -149,17 +165,21 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
         <button
           type="submit"
           disabled={!hasContent}
-          title="回车快速添加"
+          title={isNote ? 'Ctrl+Enter 或点击保存便签' : '回车快速添加'}
           className={`fluent-pill inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium ${
             hasContent ? 'cursor-pointer text-white' : 'cursor-default opacity-45'
           }`}
           style={{
-            background: hasContent ? 'var(--accent)' : 'var(--surface-subtle)',
+            background: hasContent
+              ? isNote
+                ? '#d97706'
+                : 'var(--accent)'
+              : 'var(--surface-subtle)',
             color: hasContent ? '#ffffff' : 'var(--text-muted)',
           }}
         >
           <Plus className="h-3 w-3" />
-          添加
+          {isNote ? '保存便签' : '添加'}
         </button>
       </div>
     </form>

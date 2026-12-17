@@ -4,6 +4,7 @@ import { toBridgeError } from '@/bridge/runtime';
 import { storageBridge } from '@/bridge/storageBridge';
 import { systemBridge } from '@/bridge/systemBridge';
 import type { ToastTone } from '@/types/module';
+import { type DropPlacement, moveItemById } from '@/utils/usePointerGridSort';
 import {
   DEFAULT_NOTES_DATA,
   MAX_NOTE_ITEMS,
@@ -34,16 +35,12 @@ interface NotesStoreState {
   updateContent: (id: string, rawContent: string) => Promise<boolean>;
   copyContent: (item: NoteItem) => Promise<boolean>;
   removeItem: (id: string) => Promise<void>;
+  reorderItems: (fromId: string, toId: string, placement?: DropPlacement) => Promise<void>;
+  persistCurrentItems: () => Promise<void>;
   clearCompleted: () => Promise<void>;
   setFilter: (filter: NotesFilter) => void;
   setSearchQuery: (query: string) => void;
 }
-
-const PRIORITY_WEIGHT: Record<NotePriority, number> = {
-  urgent: 2,
-  high: 1,
-  normal: 0,
-};
 
 const NEXT_PRIORITY: Record<NotePriority, NotePriority> = {
   normal: 'high',
@@ -105,25 +102,6 @@ function sanitizeNotesData(raw: unknown): NotesStoreData | null {
     }
   }
   return { version: 1, items };
-}
-
-function sortItems(items: NoteItem[]): NoteItem[] {
-  return [...items].sort((a, b) => {
-    // 1. 置顶优先（未完成置顶 > 已完成置顶）
-    if (a.pinned !== b.pinned) {
-      return a.pinned ? -1 : 1;
-    }
-    // 2. 未完成优先于已完成
-    if (a.done !== b.done) {
-      return a.done ? 1 : -1;
-    }
-    // 3. 未完成项按优先级排序（紧急 > 重要 > 普通）
-    if (!a.done && a.priority !== b.priority) {
-      return PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
-    }
-    // 4. 最近更新时间倒序
-    return b.updatedAt - a.updatedAt;
-  });
 }
 
 function generateId(kind: NoteKind): string {
@@ -203,7 +181,7 @@ function createNotesStore() {
               return;
             }
             set({
-              items: sortItems(loaded.data.items),
+              items: loaded.data.items,
               readOnlyError: null,
               hydrated: true,
               lastFeedback:
@@ -243,7 +221,14 @@ function createNotesStore() {
 
         let nextSnapshot: NoteItem[] = [];
         set((state) => {
-          const combined = sortItems([created, ...state.items]).slice(0, MAX_NOTE_ITEMS);
+          const firstUnpinned = state.items.findIndex((it) => !it.pinned);
+          const copy = [...state.items];
+          if (firstUnpinned < 0) {
+            copy.push(created);
+          } else {
+            copy.splice(firstUnpinned, 0, created);
+          }
+          const combined = copy.slice(0, MAX_NOTE_ITEMS);
           nextSnapshot = combined;
           return {
             items: combined,
@@ -264,10 +249,8 @@ function createNotesStore() {
             return state;
           }
           changed = true;
-          nextSnapshot = sortItems(
-            state.items.map((it) =>
-              it.id === id ? { ...it, done: !it.done, updatedAt: now } : it,
-            ),
+          nextSnapshot = state.items.map((it) =>
+            it.id === id ? { ...it, done: !it.done, updatedAt: now } : it,
           );
           return { items: nextSnapshot };
         });
@@ -284,9 +267,14 @@ function createNotesStore() {
             return state;
           }
           changed = true;
-          nextSnapshot = sortItems(
-            state.items.map((it) => (it.id === id ? { ...it, pinned: !it.pinned } : it)),
-          );
+          const idx = state.items.findIndex((it) => it.id === id);
+          const copy = state.items.map((it) => (it.id === id ? { ...it, pinned: !it.pinned } : it));
+          const toggled = copy[idx];
+          if (toggled?.pinned && idx > 0) {
+            copy.splice(idx, 1);
+            copy.unshift(toggled);
+          }
+          nextSnapshot = copy;
           return { items: nextSnapshot };
         });
         if (changed) {
@@ -302,10 +290,8 @@ function createNotesStore() {
             return state;
           }
           changed = true;
-          nextSnapshot = sortItems(
-            state.items.map((it) =>
-              it.id === id ? { ...it, priority: NEXT_PRIORITY[it.priority] } : it,
-            ),
+          nextSnapshot = state.items.map((it) =>
+            it.id === id ? { ...it, priority: NEXT_PRIORITY[it.priority] } : it,
           );
           return { items: nextSnapshot };
         });
@@ -334,10 +320,8 @@ function createNotesStore() {
             return state;
           }
           changed = true;
-          nextSnapshot = sortItems(
-            state.items.map((it) =>
-              it.id === id ? { ...it, content: trimmed, updatedAt: now } : it,
-            ),
+          nextSnapshot = state.items.map((it) =>
+            it.id === id ? { ...it, content: trimmed, updatedAt: now } : it,
           );
           return { items: nextSnapshot, lastFeedback: makeFeedback('已保存修改', 'success') };
         });
@@ -367,6 +351,25 @@ function createNotesStore() {
           return { items: nextSnapshot };
         });
         await persistIfWritable(nextSnapshot);
+      },
+
+      reorderItems: async (fromId, toId, placement = 'before') => {
+        let nextSnapshot: NoteItem[] = [];
+        let changed = false;
+        set((state) => {
+          const moved = moveItemById(state.items, fromId, toId, placement);
+          if (!moved) return state;
+          changed = true;
+          nextSnapshot = moved;
+          return { items: nextSnapshot };
+        });
+        if (changed) {
+          await persistIfWritable(nextSnapshot);
+        }
+      },
+
+      persistCurrentItems: async () => {
+        await persistIfWritable(get().items);
       },
 
       clearCompleted: async () => {

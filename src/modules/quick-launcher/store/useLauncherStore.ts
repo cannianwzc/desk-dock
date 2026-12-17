@@ -5,6 +5,7 @@ import { toBridgeError } from '@/bridge/runtime';
 import { storageBridge } from '@/bridge/storageBridge';
 import { systemBridge, type SystemQuickActionId } from '@/bridge/systemBridge';
 import type { ToastTone } from '@/types/module';
+import { type DropPlacement, moveItemById } from '@/utils/usePointerGridSort';
 import {
   createDefaultPresetItems,
   DEFAULT_LAUNCHER_DATA,
@@ -40,6 +41,8 @@ interface LauncherStoreState {
   addAction: (draft: QuickActionDraft) => Promise<boolean>;
   updateAction: (id: string, draft: QuickActionDraft) => Promise<boolean>;
   removeAction: (id: string) => Promise<void>;
+  reorderActions: (fromId: string, toId: string, placement?: DropPlacement) => Promise<void>;
+  persistCurrentItems: () => Promise<void>;
   togglePin: (id: string) => Promise<void>;
   restorePresets: () => Promise<void>;
   executeAction: (item: QuickActionItem) => Promise<void>;
@@ -237,18 +240,6 @@ function sanitizeLauncherData(raw: unknown): LauncherStoreData | null {
   return { version: 1, items };
 }
 
-function sortItems(items: QuickActionItem[]): QuickActionItem[] {
-  return [...items].sort((a, b) => {
-    if (a.pinned !== b.pinned) {
-      return a.pinned ? -1 : 1;
-    }
-    if (a.runCount !== b.runCount) {
-      return b.runCount - a.runCount;
-    }
-    return a.createdAt - b.createdAt;
-  });
-}
-
 function generateId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `act_${crypto.randomUUID().slice(0, 8)}`;
@@ -340,7 +331,7 @@ function createLauncherStore() {
             const resolvedItems =
               loaded.status === 'empty' ? createDefaultPresetItems() : loaded.data.items;
             set({
-              items: sortItems(resolvedItems),
+              items: resolvedItems,
               readOnlyError: null,
               hydrated: true,
               lastFeedback:
@@ -376,7 +367,7 @@ function createLauncherStore() {
         };
         let nextSnapshot: QuickActionItem[] = [];
         set((state) => {
-          nextSnapshot = sortItems([...state.items, created]).slice(0, MAX_LAUNCHER_ITEMS);
+          nextSnapshot = [...state.items, created].slice(0, MAX_LAUNCHER_ITEMS);
           return {
             items: nextSnapshot,
             lastFeedback: makeFeedback(`已添加「${created.name}」`, 'success'),
@@ -399,19 +390,17 @@ function createLauncherStore() {
             return state;
           }
           changed = true;
-          nextSnapshot = sortItems(
-            state.items.map((it) =>
-              it.id === id
-                ? {
-                    ...it,
-                    name: checked.value.name,
-                    kind: checked.value.kind,
-                    target: checked.value.target,
-                    subtitle: checked.value.subtitle,
-                    accent: checked.value.accent,
-                  }
-                : it,
-            ),
+          nextSnapshot = state.items.map((it) =>
+            it.id === id
+              ? {
+                  ...it,
+                  name: checked.value.name,
+                  kind: checked.value.kind,
+                  target: checked.value.target,
+                  subtitle: checked.value.subtitle,
+                  accent: checked.value.accent,
+                }
+              : it,
           );
           return {
             items: nextSnapshot,
@@ -433,17 +422,41 @@ function createLauncherStore() {
         await persistIfWritable(nextSnapshot);
       },
 
+      reorderActions: async (fromId, toId, placement = 'before') => {
+        let nextSnapshot: QuickActionItem[] = [];
+        let changed = false;
+        set((state) => {
+          const moved = moveItemById(state.items, fromId, toId, placement);
+          if (!moved) return state;
+          changed = true;
+          nextSnapshot = moved;
+          return { items: nextSnapshot };
+        });
+        if (changed) {
+          await persistIfWritable(nextSnapshot);
+        }
+      },
+
+      persistCurrentItems: async () => {
+        await persistIfWritable(get().items);
+      },
+
       togglePin: async (id) => {
         let nextSnapshot: QuickActionItem[] = [];
         let changed = false;
         set((state) => {
-          if (!state.items.some((it) => it.id === id)) {
+          const idx = state.items.findIndex((it) => it.id === id);
+          if (idx < 0) {
             return state;
           }
           changed = true;
-          nextSnapshot = sortItems(
-            state.items.map((it) => (it.id === id ? { ...it, pinned: !it.pinned } : it)),
-          );
+          const copy = state.items.map((it) => (it.id === id ? { ...it, pinned: !it.pinned } : it));
+          const toggled = copy[idx];
+          if (toggled?.pinned && idx > 0) {
+            copy.splice(idx, 1);
+            copy.unshift(toggled);
+          }
+          nextSnapshot = copy;
           return { items: nextSnapshot };
         });
         if (changed) {
@@ -465,7 +478,7 @@ function createLauncherStore() {
           if (addedCount === 0) {
             return { lastFeedback: makeFeedback('内置系统指令均已在列表中', 'info') };
           }
-          nextSnapshot = sortItems([...state.items, ...missing]).slice(0, MAX_LAUNCHER_ITEMS);
+          nextSnapshot = [...state.items, ...missing].slice(0, MAX_LAUNCHER_ITEMS);
           return {
             items: nextSnapshot,
             lastFeedback: makeFeedback(`已恢复 ${addedCount} 个内置快捷指令`, 'success'),

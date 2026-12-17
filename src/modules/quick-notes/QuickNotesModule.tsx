@@ -1,8 +1,10 @@
 import { AlertTriangle, RotateCcw, Search, StickyNote, Trash2, X } from 'lucide-react';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 
 import type { DockModuleProps } from '@/types/module';
+import { usePointerGridSort } from '@/utils/usePointerGridSort';
 import { NoteCard } from './components/NoteCard';
 import { QuickComposer } from './components/QuickComposer';
 import { useNotesStore } from './store/useNotesStore';
@@ -36,6 +38,7 @@ export const QuickNotesModule = memo(function QuickNotesModule({ host }: DockMod
     updateContent,
     copyContent,
     removeItem,
+    reorderItems,
     clearCompleted,
     setFilter,
     setSearchQuery,
@@ -49,15 +52,31 @@ export const QuickNotesModule = memo(function QuickNotesModule({ host }: DockMod
       updateContent: s.updateContent,
       copyContent: s.copyContent,
       removeItem: s.removeItem,
+      reorderItems: s.reorderItems,
       clearCompleted: s.clearCompleted,
       setFilter: s.setFilter,
       setSearchQuery: s.setSearchQuery,
     })),
   );
 
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const lastFeedbackIdRef = useRef<number>(0);
-  const { isHorizontal, notify } = host;
+  const { isHorizontal, notify, acquireDragLock } = host;
   const deferredSearchQuery = useDeferredValue(searchQuery);
+
+  const sortEnabled = !searchQuery.trim();
+  const { draggingId, hoverTargetId, hoverPlacement, ghostPos, startSortPointer } =
+    usePointerGridSort<string>({
+      containerRef: scrollRef,
+      acquireDragLock,
+      disabled: !sortEnabled,
+      axis: isHorizontal || filter === 'note' ? 'grid' : 'vertical',
+      onDrop: (fromId, toId, placement) => {
+        void reorderItems(fromId, toId, placement);
+      },
+    });
+
+  const draggingItem = draggingId ? items.find((it) => it.id === draggingId) : null;
 
   useEffect(() => {
     if (!hydrated) {
@@ -251,7 +270,7 @@ export const QuickNotesModule = memo(function QuickNotesModule({ host }: DockMod
         </div>
       </div>
 
-      <div className="desk-scroll min-h-0 flex-1 overflow-y-auto pr-0.5">
+      <div ref={scrollRef} className="desk-scroll min-h-0 flex-1 overflow-y-auto pr-0.5">
         {visibleItems.length === 0 ? (
           <div
             className={`flex h-full flex-col items-center justify-center rounded-2xl border border-dashed px-6 text-center ${
@@ -278,11 +297,21 @@ export const QuickNotesModule = memo(function QuickNotesModule({ host }: DockMod
             </p>
           </div>
         ) : (
-          <div className={isHorizontal ? 'grid grid-cols-2 gap-2 pb-1' : 'space-y-1.5 pb-1'}>
+          <div
+            className={
+              isHorizontal || filter === 'note' ? 'grid grid-cols-2 gap-2.5 pb-1' : 'space-y-2 pb-1'
+            }
+          >
             {visibleItems.map((item) => (
               <NoteCard
                 key={item.id}
                 item={item}
+                sortEnabled={sortEnabled}
+                dragging={draggingId === item.id}
+                dropHighlight={
+                  hoverTargetId === item.id && draggingId !== item.id ? hoverPlacement : null
+                }
+                onDragHandlePointerDown={startSortPointer(item.id)}
                 onToggleDone={handleToggleDone}
                 onTogglePin={handleTogglePin}
                 onCyclePriority={handleCyclePriority}
@@ -316,6 +345,24 @@ export const QuickNotesModule = memo(function QuickNotesModule({ host }: DockMod
           </button>
         ) : null}
       </footer>
+      {draggingItem && ghostPos
+        ? createPortal(
+            <div
+              className="pointer-events-none fixed z-50 flex max-w-[210px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 shadow-lg backdrop-blur-md"
+              style={{
+                left: Math.max(12, Math.min(window.innerWidth - 216, ghostPos.x - 48)),
+                top: Math.max(12, Math.min(window.innerHeight - 44, ghostPos.y - 16)),
+                background: 'var(--surface-panel-solid)',
+                borderColor: 'var(--accent-ring)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <StickyNote className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--warning)' }} />
+              <span className="truncate text-[11.5px] font-medium">{draggingItem.content}</span>
+            </div>,
+            document.body,
+          )
+        : null}
     </section>
   );
 });
