@@ -4,7 +4,14 @@ import { toBridgeError } from '@/bridge/runtime';
 import { storageBridge } from '@/bridge/storageBridge';
 import { widgetBridge } from '@/bridge/widgetBridge';
 import type { ToastTone } from '@/types/module';
-import type { DesktopWidgetState, WidgetId, WidgetSize } from '@/types/widget';
+import {
+  type DesktopWidgetState,
+  isPluginWidgetId,
+  toPluginWidgetId,
+  type WidgetId,
+  type WidgetSize,
+} from '@/types/widget';
+import { type DropPlacement, moveItemById } from '@/utils/usePointerGridSort';
 import { isValidWidgetId, WIDGET_REGISTRY } from '@/widgets/registry';
 import { DEFAULT_HOME_DATA, DEFAULT_HOME_SLOTS, HOME_MODULE_ID } from '../constants';
 import type { HomeStoreData, HomeWidgetSlot } from '../types';
@@ -25,11 +32,13 @@ interface HomeStoreState {
 
   init: (force?: boolean) => Promise<void>;
   subscribeDesktopWidgets: () => Promise<() => void>;
+  syncInstalledPlugins: (enabledPluginIds: readonly string[]) => void;
   setEditMode: (editing: boolean) => void;
   toggleWidgetEnabled: (id: WidgetId) => Promise<void>;
+  setWidgetEnabled: (id: WidgetId, enabled: boolean) => Promise<void>;
   toggleWidgetSize: (id: WidgetId) => Promise<void>;
   moveWidget: (id: WidgetId, direction: -1 | 1) => Promise<void>;
-  reorderWidgets: (fromId: WidgetId, toId: WidgetId, persist?: boolean) => Promise<void>;
+  reorderWidgets: (fromId: WidgetId, toId: WidgetId, placement?: DropPlacement) => Promise<void>;
   persistCurrentLayout: () => Promise<void>;
   resetLayout: () => Promise<void>;
   togglePinToDesktop: (id: WidgetId) => Promise<void>;
@@ -160,6 +169,37 @@ function createHomeStore() {
         return unlisten;
       },
 
+      syncInstalledPlugins: (enabledPluginIds) => {
+        set((state) => {
+          const validPluginWidgetIds = new Set(enabledPluginIds.map(toPluginWidgetId));
+          let changed = false;
+          const nextSlots: HomeWidgetSlot[] = [];
+          const existing = new Set<WidgetId>();
+
+          for (const slot of state.slots) {
+            if (isPluginWidgetId(slot.id) && !validPluginWidgetIds.has(slot.id)) {
+              // 保留已停用插件的排序偏好但仅在活跃列表展示时过滤；若被移除不影响持久化
+              existing.add(slot.id);
+              nextSlots.push(slot);
+              continue;
+            }
+            existing.add(slot.id);
+            nextSlots.push(slot);
+          }
+
+          for (const pid of enabledPluginIds) {
+            const wid = toPluginWidgetId(pid);
+            if (!existing.has(wid)) {
+              existing.add(wid);
+              nextSlots.push({ id: wid, enabled: false, size: 'full' });
+              changed = true;
+            }
+          }
+
+          return changed ? { slots: nextSlots } : state;
+        });
+      },
+
       setEditMode: (editMode) => {
         set({ editMode });
       },
@@ -167,9 +207,24 @@ function createHomeStore() {
       toggleWidgetEnabled: async (id) => {
         let nextSlots: HomeWidgetSlot[] = [];
         set((state) => {
-          nextSlots = state.slots.map((slot) =>
-            slot.id === id ? { ...slot, enabled: !slot.enabled } : slot,
-          );
+          const exists = state.slots.some((slot) => slot.id === id);
+          nextSlots = exists
+            ? state.slots.map((slot) =>
+                slot.id === id ? { ...slot, enabled: !slot.enabled } : slot,
+              )
+            : [...state.slots, { id, enabled: true, size: 'full' }];
+          return { slots: nextSlots };
+        });
+        await persistIfWritable(nextSlots);
+      },
+
+      setWidgetEnabled: async (id, enabled) => {
+        let nextSlots: HomeWidgetSlot[] = [];
+        set((state) => {
+          const exists = state.slots.some((slot) => slot.id === id);
+          nextSlots = exists
+            ? state.slots.map((slot) => (slot.id === id ? { ...slot, enabled } : slot))
+            : [...state.slots, { id, enabled, size: 'full' }];
           return { slots: nextSlots };
         });
         await persistIfWritable(nextSlots);
@@ -178,9 +233,12 @@ function createHomeStore() {
       toggleWidgetSize: async (id) => {
         let nextSlots: HomeWidgetSlot[] = [];
         set((state) => {
-          nextSlots = state.slots.map((slot) =>
-            slot.id === id ? { ...slot, size: slot.size === 'full' ? 'half' : 'full' } : slot,
-          );
+          const exists = state.slots.some((slot) => slot.id === id);
+          nextSlots = exists
+            ? state.slots.map((slot) =>
+                slot.id === id ? { ...slot, size: slot.size === 'full' ? 'half' : 'full' } : slot,
+              )
+            : [...state.slots, { id, enabled: true, size: 'half' }];
           return { slots: nextSlots };
         });
         await persistIfWritable(nextSlots);
@@ -210,29 +268,19 @@ function createHomeStore() {
         }
       },
 
-      reorderWidgets: async (fromId, toId, persist = true) => {
-        if (fromId === toId) {
-          return;
-        }
+      reorderWidgets: async (fromId, toId, placement = 'before') => {
         let nextSlots: HomeWidgetSlot[] = [];
         let changed = false;
         set((state) => {
-          const fromIdx = state.slots.findIndex((s) => s.id === fromId);
-          const toIdx = state.slots.findIndex((s) => s.id === toId);
-          if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) {
-            return state;
-          }
-          changed = true;
-          const copy = [...state.slots];
-          const [moved] = copy.splice(fromIdx, 1);
+          const moved = moveItemById(state.slots, fromId, toId, placement);
           if (!moved) {
             return state;
           }
-          copy.splice(toIdx, 0, moved);
-          nextSlots = copy;
+          changed = true;
+          nextSlots = moved;
           return { slots: nextSlots };
         });
-        if (changed && persist) {
+        if (changed) {
           await persistIfWritable(nextSlots);
         }
       },

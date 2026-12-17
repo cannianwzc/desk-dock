@@ -278,6 +278,7 @@ export const ClipboardHistoryModule = memo(function ClipboardHistoryModule({
                 previewsStatus={previewsStatus}
                 activeFeedback={feedback?.entryId === entry.id ? feedback.kind : null}
                 isVisible={isVisible}
+                onAcquireDragLock={host.acquireDragLock}
                 onPaste={handlePaste}
                 onCopy={handleCopy}
                 onOpenLink={handleOpenLink}

@@ -1,8 +1,10 @@
 import { AlertTriangle, Plus, RotateCcw, Search, X, Zap } from 'lucide-react';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 
 import type { DockModuleProps } from '@/types/module';
+import { usePointerGridSort } from '@/utils/usePointerGridSort';
 import { ActionEditor } from './components/ActionEditor';
 import { ActionTile } from './components/ActionTile';
 import { useLauncherStore } from './store/useLauncherStore';
@@ -34,6 +36,7 @@ export const QuickLauncherModule = memo(function QuickLauncherModule({ host }: D
     addAction,
     updateAction,
     removeAction,
+    reorderActions,
     togglePin,
     restorePresets,
     executeAction,
@@ -45,6 +48,7 @@ export const QuickLauncherModule = memo(function QuickLauncherModule({ host }: D
       addAction: s.addAction,
       updateAction: s.updateAction,
       removeAction: s.removeAction,
+      reorderActions: s.reorderActions,
       togglePin: s.togglePin,
       restorePresets: s.restorePresets,
       executeAction: s.executeAction,
@@ -55,9 +59,29 @@ export const QuickLauncherModule = memo(function QuickLauncherModule({ host }: D
 
   const [editorMode, setEditorMode] = useState<'closed' | 'create' | 'edit'>('closed');
   const [editingItem, setEditingItem] = useState<QuickActionItem | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const lastFeedbackIdRef = useRef<number>(0);
-  const { isHorizontal, notify } = host;
+  const { isHorizontal, notify, acquireDragLock } = host;
   const deferredSearchQuery = useDeferredValue(searchQuery);
+
+  const sortEnabled = !searchQuery.trim() && filter === 'all';
+  const { draggingId, hoverTargetId, hoverPlacement, ghostPos, startSortPointer } =
+    usePointerGridSort<string>({
+      containerRef: scrollRef,
+      acquireDragLock,
+      disabled: !sortEnabled,
+      onDrop: (fromId, toId, placement) => {
+        void reorderActions(fromId, toId, placement);
+      },
+      onClickItem: (id) => {
+        const target = items.find((it) => it.id === id);
+        if (target) {
+          void executeAction(target);
+        }
+      },
+    });
+
+  const draggingItem = draggingId ? items.find((it) => it.id === draggingId) : null;
 
   useEffect(() => {
     if (!hydrated) {
@@ -249,7 +273,7 @@ export const QuickLauncherModule = memo(function QuickLauncherModule({ host }: D
         />
       ) : null}
 
-      <div className="desk-scroll min-h-0 flex-1 overflow-y-auto pr-0.5">
+      <div ref={scrollRef} className="desk-scroll min-h-0 flex-1 overflow-y-auto pr-0.5">
         {visibleItems.length === 0 ? (
           <div
             className={`flex h-full flex-col items-center justify-center rounded-2xl border border-dashed px-6 text-center ${
@@ -282,6 +306,12 @@ export const QuickLauncherModule = memo(function QuickLauncherModule({ host }: D
                 key={item.id}
                 item={item}
                 justExecuted={lastExecutedId === item.id}
+                sortEnabled={sortEnabled}
+                dragging={draggingId === item.id}
+                dropHighlight={
+                  hoverTargetId === item.id && draggingId !== item.id ? hoverPlacement : null
+                }
+                onDragPointerDown={startSortPointer(item.id)}
                 onRun={handleRun}
                 onEdit={handleOpenEdit}
                 onTogglePin={handleTogglePin}
@@ -299,7 +329,7 @@ export const QuickLauncherModule = memo(function QuickLauncherModule({ host }: D
           color: 'var(--text-muted)',
         }}
       >
-        <span>点击卡片即启动 · 共 {items.length} 项</span>
+        <span>点击即启动 · 拖动卡片可排序 · 共 {items.length} 项</span>
         <button
           type="button"
           onClick={() => void restorePresets()}
@@ -310,6 +340,24 @@ export const QuickLauncherModule = memo(function QuickLauncherModule({ host }: D
           恢复预设
         </button>
       </footer>
+      {draggingItem && ghostPos
+        ? createPortal(
+            <div
+              className="pointer-events-none fixed z-50 flex max-w-[180px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 shadow-lg backdrop-blur-md"
+              style={{
+                left: Math.max(12, Math.min(window.innerWidth - 186, ghostPos.x - 48)),
+                top: Math.max(12, Math.min(window.innerHeight - 44, ghostPos.y - 16)),
+                background: 'var(--surface-panel-solid)',
+                borderColor: 'var(--accent-ring)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <Zap className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <span className="truncate text-[11.5px] font-semibold">{draggingItem.name}</span>
+            </div>,
+            document.body,
+          )
+        : null}
     </section>
   );
 });

@@ -12,36 +12,21 @@ import {
   SlidersHorizontal,
   Square,
 } from 'lucide-react';
-import {
-  memo,
-  type PointerEvent as ReactPointerEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 
+import { PluginSettingsView } from '@/plugins/PluginSettingsView';
+import { canAcceptTransfer, isDropAppId } from '@/types/drag';
 import type { DockModuleProps } from '@/types/module';
-import type { WidgetId } from '@/types/widget';
+import { toPluginTabId } from '@/types/plugin';
+import { fromPluginWidgetId, type WidgetId } from '@/types/widget';
+import { useDragTransferState } from '@/utils/dragTransferBus';
+import { usePointerGridSort } from '@/utils/usePointerGridSort';
 import { AppSettingsView } from '@/widgets/AppSettingsView';
-import { getWidgetById } from '@/widgets/registry';
+import { resolveWidgetDefinition } from '@/widgets/registry';
+import { useInstalledPlugins } from '@/widgets/useInstalledPlugins';
 import { useHomeStore } from './store/useHomeStore';
-
-interface ActiveCardDrag {
-  widgetId: WidgetId;
-  pointerId: number;
-  startX: number;
-  startY: number;
-  x: number;
-  y: number;
-  active: boolean;
-  moved: boolean;
-}
-
-const DRAG_THRESHOLD_PX = 6;
 
 export const HomeModule = memo(function HomeModule({ host }: DockModuleProps) {
   const { slots, desktopStates, editMode, readOnlyError, lastFeedback, hydrated } = useHomeStore(
@@ -58,38 +43,52 @@ export const HomeModule = memo(function HomeModule({ host }: DockModuleProps) {
   const {
     init,
     subscribeDesktopWidgets,
+    syncInstalledPlugins,
     setEditMode,
     toggleWidgetEnabled,
     toggleWidgetSize,
     reorderWidgets,
-    persistCurrentLayout,
     resetLayout,
     togglePinToDesktop,
   } = useHomeStore(
     useShallow((s) => ({
       init: s.init,
       subscribeDesktopWidgets: s.subscribeDesktopWidgets,
+      syncInstalledPlugins: s.syncInstalledPlugins,
       setEditMode: s.setEditMode,
       toggleWidgetEnabled: s.toggleWidgetEnabled,
       toggleWidgetSize: s.toggleWidgetSize,
       reorderWidgets: s.reorderWidgets,
-      persistCurrentLayout: s.persistCurrentLayout,
       resetLayout: s.resetLayout,
       togglePinToDesktop: s.togglePinToDesktop,
     })),
   );
 
+  const { plugins: installedPlugins, enabledPlugins } = useInstalledPlugins();
   const [settingsWidgetId, setSettingsWidgetId] = useState<WidgetId | null>(null);
-  const [draggingId, setDraggingId] = useState<WidgetId | null>(null);
-  const [ghostPos, setGhostPos] = useState<{ x: number; y: number } | null>(null);
-
-  const dragRef = useRef<ActiveCardDrag | null>(null);
-  const releaseDragLockRef = useRef<(() => void) | null>(null);
-  const rafRef = useRef<number | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const lastFeedbackIdRef = useRef<number>(0);
 
-  const { isHorizontal, isVisible, notify, openModule, acquireDragLock } = host;
+  const { isHorizontal, isVisible, theme, notify, openModule, acquireDragLock } = host;
+  const transferState = useDragTransferState();
+
+  const enabledPluginKey = enabledPlugins.map((p) => p.id).join(',');
+  useEffect(() => {
+    if (!hydrated) return;
+    syncInstalledPlugins(enabledPluginKey ? enabledPluginKey.split(',') : []);
+  }, [enabledPluginKey, hydrated, syncInstalledPlugins]);
+
+  const { draggingId, hoverTargetId, hoverPlacement, ghostPos, startSortPointer } =
+    usePointerGridSort<WidgetId>({
+      containerRef: scrollContainerRef,
+      acquireDragLock,
+      onDrop: (fromId, toId, placement) => {
+        void reorderWidgets(fromId, toId, placement);
+      },
+      onClickItem: (id) => {
+        setSettingsWidgetId(id);
+      },
+    });
 
   useEffect(() => {
     if (!hydrated) {
@@ -118,160 +117,6 @@ export const HomeModule = memo(function HomeModule({ host }: DockModuleProps) {
     notify(lastFeedback.message, lastFeedback.tone);
   }, [lastFeedback, notify]);
 
-  const endCardDrag = useCallback(
-    (commit: boolean) => {
-      const current = dragRef.current;
-      dragRef.current = null;
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-      if (releaseDragLockRef.current) {
-        releaseDragLockRef.current();
-        releaseDragLockRef.current = null;
-      }
-      setDraggingId(null);
-      setGhostPos(null);
-      if (commit && current?.active && current.moved) {
-        void persistCurrentLayout();
-      }
-    },
-    [persistCurrentLayout],
-  );
-
-  useEffect(() => {
-    return () => {
-      endCardDrag(false);
-    };
-  }, [endCardDrag]);
-
-  const hitTestNearestCard = useCallback((clientX: number, clientY: number): WidgetId | null => {
-    const container = scrollContainerRef.current;
-    if (!container) return null;
-    const nodes = container.querySelectorAll<HTMLElement>('[data-home-drag-id]');
-    let bestId: WidgetId | null = null;
-    let bestDist = Number.POSITIVE_INFINITY;
-
-    nodes.forEach((node) => {
-      const id = node.dataset.homeDragId as WidgetId | undefined;
-      if (!id) return;
-      const rect = node.getBoundingClientRect();
-      if (
-        clientX >= rect.left &&
-        clientX <= rect.right &&
-        clientY >= rect.top &&
-        clientY <= rect.bottom
-      ) {
-        bestId = id;
-        bestDist = -1;
-        return;
-      }
-      if (bestDist < 0) return;
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const d = Math.hypot(cx - clientX, cy - clientY);
-      if (d < bestDist) {
-        bestDist = d;
-        bestId = id;
-      }
-    });
-    return bestId;
-  }, []);
-
-  useEffect(() => {
-    const onPointerMove = (e: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || e.pointerId !== drag.pointerId) return;
-
-      drag.x = e.clientX;
-      drag.y = e.clientY;
-
-      if (!drag.active) {
-        if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < DRAG_THRESHOLD_PX) {
-          return;
-        }
-        drag.active = true;
-        releaseDragLockRef.current = acquireDragLock();
-        setDraggingId(drag.widgetId);
-      }
-
-      if (rafRef.current === null) {
-        rafRef.current = window.requestAnimationFrame(() => {
-          rafRef.current = null;
-          const live = dragRef.current;
-          if (!live || !live.active) return;
-
-          setGhostPos({ x: live.x, y: live.y });
-
-          // 贴近滚动容器上下边缘时平滑自动滚动
-          const scroller = scrollContainerRef.current;
-          if (scroller) {
-            const box = scroller.getBoundingClientRect();
-            const edge = 48;
-            if (live.y < box.top + edge) {
-              scroller.scrollTop -= Math.max(
-                4,
-                Math.round(((box.top + edge - live.y) / edge) * 14),
-              );
-            } else if (live.y > box.bottom - edge) {
-              scroller.scrollTop += Math.max(
-                4,
-                Math.round(((live.y - (box.bottom - edge)) / edge) * 14),
-              );
-            }
-          }
-
-          const targetId = hitTestNearestCard(live.x, live.y);
-          if (targetId && targetId !== live.widgetId) {
-            live.moved = true;
-            void reorderWidgets(live.widgetId, targetId, false);
-          }
-        });
-      }
-    };
-
-    const onPointerUp = (e: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || e.pointerId !== drag.pointerId) return;
-      const wasClick = !drag.active;
-      const clickedId = drag.widgetId;
-      endCardDrag(true);
-      if (wasClick) {
-        setSettingsWidgetId(clickedId);
-      }
-    };
-
-    const onPointerCancel = (e: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || e.pointerId !== drag.pointerId) return;
-      endCardDrag(true);
-    };
-
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerCancel);
-    return () => {
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerCancel);
-    };
-  }, [acquireDragLock, endCardDrag, hitTestNearestCard, reorderWidgets]);
-
-  const startCardPointer = (widgetId: WidgetId) => (e: ReactPointerEvent<HTMLElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    dragRef.current = {
-      widgetId,
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      x: e.clientX,
-      y: e.clientY,
-      active: false,
-      moved: false,
-    };
-  };
-
   const pinnedWidgetIds = useMemo(() => {
     const set = new Set<string>();
     for (const st of desktopStates) {
@@ -282,24 +127,50 @@ export const HomeModule = memo(function HomeModule({ host }: DockModuleProps) {
     return set;
   }, [desktopStates]);
 
-  const enabledSlots = useMemo(() => slots.filter((slot) => slot.enabled), [slots]);
+  const availableSlots = useMemo(
+    () => slots.filter((slot) => Boolean(resolveWidgetDefinition(slot.id, installedPlugins))),
+    [installedPlugins, slots],
+  );
 
-  // 打开单个应用/微组件的专属设置页
+  const enabledSlots = useMemo(
+    () => availableSlots.filter((slot) => slot.enabled),
+    [availableSlots],
+  );
+
   if (settingsWidgetId) {
     const slot = slots.find((s) => s.id === settingsWidgetId);
+    const homeSlotBinding = slot
+      ? {
+          enabled: slot.enabled,
+          size: slot.size,
+          onToggleEnabled: () => void toggleWidgetEnabled(slot.id),
+          onToggleSize: () => void toggleWidgetSize(slot.id),
+        }
+      : undefined;
+
+    const settingsPluginId = fromPluginWidgetId(settingsWidgetId);
+    if (settingsPluginId) {
+      const targetPlugin = installedPlugins.find((p) => p.id === settingsPluginId);
+      if (targetPlugin) {
+        return (
+          <PluginSettingsView
+            plugin={targetPlugin}
+            homeSlot={homeSlotBinding}
+            onBack={() => setSettingsWidgetId(null)}
+            onOpenPlugin={(pid) => {
+              setSettingsWidgetId(null);
+              openModule(toPluginTabId(pid));
+            }}
+            onNotify={notify}
+          />
+        );
+      }
+    }
+
     return (
       <AppSettingsView
         widgetId={settingsWidgetId}
-        homeSlot={
-          slot
-            ? {
-                enabled: slot.enabled,
-                size: slot.size,
-                onToggleEnabled: () => void toggleWidgetEnabled(slot.id),
-                onToggleSize: () => void toggleWidgetSize(slot.id),
-              }
-            : undefined
-        }
+        homeSlot={homeSlotBinding}
         onBack={() => setSettingsWidgetId(null)}
         onOpenModule={(modId) => {
           setSettingsWidgetId(null);
@@ -310,7 +181,7 @@ export const HomeModule = memo(function HomeModule({ host }: DockModuleProps) {
     );
   }
 
-  const draggingDef = draggingId ? getWidgetById(draggingId) : null;
+  const draggingDef = draggingId ? resolveWidgetDefinition(draggingId, installedPlugins) : null;
   const DragGhostIcon = draggingDef?.icon;
 
   return (
@@ -386,23 +257,35 @@ export const HomeModule = memo(function HomeModule({ host }: DockModuleProps) {
           <p className="px-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
             按住左侧拖拽排序 · 点标题或设置图标进入该应用专属设置。
           </p>
-          {slots.map((slot) => {
-            const def = getWidgetById(slot.id);
+          {availableSlots.map((slot) => {
+            const def = resolveWidgetDefinition(slot.id, installedPlugins);
             if (!def) return null;
             const Icon = def.icon;
             const pinnedDesktop = pinnedWidgetIds.has(slot.id);
             const isBeingDragged = draggingId === slot.id;
+            const isSortHover = hoverTargetId === slot.id && draggingId !== slot.id;
 
             return (
               <div
                 key={slot.id}
-                data-home-drag-id={slot.id}
-                className={`fluent-card flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 transition-all duration-150 ${
+                data-sort-id={slot.id}
+                className={`fluent-card relative flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 transition-all duration-150 ${
                   isBeingDragged ? 'scale-[0.98] opacity-35' : ''
                 }`}
+                style={
+                  isSortHover
+                    ? {
+                        borderColor: 'var(--accent)',
+                        boxShadow:
+                          hoverPlacement === 'before'
+                            ? 'inset 0 3px 0 0 var(--accent)'
+                            : 'inset 0 -3px 0 0 var(--accent)',
+                      }
+                    : undefined
+                }
               >
                 <div
-                  onPointerDown={startCardPointer(slot.id)}
+                  onPointerDown={startSortPointer(slot.id)}
                   title="按住拖拉拽排序 · 轻点进入此应用设置"
                   className="flex min-w-0 flex-1 cursor-grab items-center gap-2 select-none active:cursor-grabbing"
                 >
@@ -420,7 +303,17 @@ export const HomeModule = memo(function HomeModule({ host }: DockModuleProps) {
                     <Icon className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold">{def.name}</p>
+                    <div className="flex items-center gap-1">
+                      <p className="truncate text-xs font-semibold">{def.name}</p>
+                      {def.isPlugin ? (
+                        <span
+                          className="shrink-0 rounded px-1 py-px text-[9px] font-medium"
+                          style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                        >
+                          商店
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
                       {def.description}
                     </p>
@@ -513,25 +406,56 @@ export const HomeModule = memo(function HomeModule({ host }: DockModuleProps) {
           ) : (
             <div className={`grid gap-2 pb-1 ${isHorizontal ? 'grid-cols-4' : 'grid-cols-2'}`}>
               {enabledSlots.map((slot) => {
-                const def = getWidgetById(slot.id);
+                const def = resolveWidgetDefinition(slot.id, installedPlugins);
                 if (!def) return null;
                 const Icon = def.icon;
                 const WidgetComp = def.component;
                 const pinnedDesktop = pinnedWidgetIds.has(slot.id);
                 const spanClass = slot.size === 'full' ? 'col-span-2' : 'col-span-1';
                 const isBeingDragged = draggingId === slot.id;
+                const isSortHover = hoverTargetId === slot.id && draggingId !== slot.id;
+                const dropAppId = isDropAppId(def.targetModuleId) ? def.targetModuleId : undefined;
+                const canDropHere = Boolean(
+                  dropAppId &&
+                  transferState.active &&
+                  canAcceptTransfer(dropAppId, transferState.payload),
+                );
+                const isDropHovered = Boolean(dropAppId && transferState.hoveredApp === dropAppId);
 
                 return (
                   <article
                     key={slot.id}
-                    data-home-drag-id={slot.id}
-                    className={`fluent-card group flex min-w-0 flex-col gap-2 rounded-xl p-2.5 transition-all duration-150 ${spanClass} ${
+                    data-sort-id={slot.id}
+                    data-drop-app={dropAppId}
+                    className={`fluent-card group relative flex min-w-0 flex-col gap-2 rounded-xl p-2.5 transition-all duration-150 ${spanClass} ${
                       isBeingDragged ? 'scale-[0.98] opacity-35' : ''
-                    }`}
+                    } ${isDropHovered ? 'scale-[1.01]' : ''}`}
+                    style={
+                      isSortHover
+                        ? {
+                            borderColor: 'var(--accent)',
+                            boxShadow:
+                              hoverPlacement === 'before'
+                                ? 'inset 0 3px 0 0 var(--accent), 0 0 0 1px var(--accent-ring)'
+                                : 'inset 0 -3px 0 0 var(--accent), 0 0 0 1px var(--accent-ring)',
+                          }
+                        : isDropHovered
+                          ? {
+                              borderColor: 'var(--accent)',
+                              boxShadow: '0 0 0 2px var(--accent-ring)',
+                              background: 'var(--accent-soft)',
+                            }
+                          : canDropHere
+                            ? {
+                                borderColor: 'var(--accent-ring)',
+                                borderStyle: 'dashed',
+                              }
+                            : undefined
+                    }
                   >
                     <header className="flex items-center justify-between gap-1">
                       <div
-                        onPointerDown={startCardPointer(slot.id)}
+                        onPointerDown={startSortPointer(slot.id)}
                         title="按住拖拉拽调整卡片顺序 · 轻点打开此应用设置"
                         className="flex min-w-0 flex-1 cursor-grab items-center gap-1.5 select-none active:cursor-grabbing"
                       >
@@ -600,7 +524,9 @@ export const HomeModule = memo(function HomeModule({ host }: DockModuleProps) {
                       mode="dashboard"
                       isVisible={isVisible}
                       size={slot.size}
+                      theme={theme}
                       onOpenModule={openModule}
+                      acquireDragLock={acquireDragLock}
                       notify={notify}
                     />
                   </article>
@@ -621,7 +547,7 @@ export const HomeModule = memo(function HomeModule({ host }: DockModuleProps) {
         <span>
           {editMode
             ? '拖拽调整顺序，配置自动实时保存'
-            : '拖动卡片标题栏可自由排序 · 轻点标题打开应用设置'}
+            : '拖动标题排序 · 拖条目可跨卡片投递 · 轻点标题打开设置'}
         </span>
         {editMode ? (
           <button

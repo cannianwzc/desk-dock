@@ -4,6 +4,7 @@ import { type KeyboardEvent, memo } from 'react';
 import type { ClipboardEntry, ClipboardPreviewsStatus, FeedbackBadge } from '../types';
 import { getLineCount } from '../utils/textMeta';
 import { RelativeTime } from './RelativeTime';
+import { startCrossAppDrag } from '@/utils/dragTransferBus';
 
 interface ClipboardEntryCardProps {
   entry: ClipboardEntry;
@@ -11,6 +12,7 @@ interface ClipboardEntryCardProps {
   previewsStatus: ClipboardPreviewsStatus;
   activeFeedback: FeedbackBadge['kind'] | null;
   isVisible: boolean;
+  onAcquireDragLock?: () => () => void;
   onPaste: (entry: ClipboardEntry) => void;
   onCopy: (entry: ClipboardEntry) => void;
   onOpenLink: (entry: ClipboardEntry) => void;
@@ -26,6 +28,7 @@ export const ClipboardEntryCard = memo(function ClipboardEntryCard({
   previewsStatus,
   activeFeedback,
   isVisible,
+  onAcquireDragLock,
   onPaste,
   onCopy,
   onOpenLink,
@@ -57,14 +60,42 @@ export const ClipboardEntryCard = memo(function ClipboardEntryCard({
         ? '图片缓存已失效'
         : '图片预览加载中…';
 
+  const canDragOut = !isImage && entry.text.trim().length > 0;
+  const isUrlEntry = Boolean(entry.isUrl || /^https?:\/\/\S+$/i.test(entry.text.trim()));
+
   return (
     <div
       role="button"
       tabIndex={0}
-      onClick={() => onPaste(entry)}
+      onPointerDown={
+        canDragOut
+          ? (e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              startCrossAppDrag({
+                payload: {
+                  kind: isUrlEntry ? 'url' : 'text',
+                  sourceApp: 'clipboard-history',
+                  title: entry.text.trim().replace(/\s+/g, ' ').slice(0, 32),
+                  value: entry.text,
+                },
+                pointerId: e.pointerId,
+                startX: e.clientX,
+                startY: e.clientY,
+                acquireDragLock: onAcquireDragLock,
+                onClickFallback: () => onPaste(entry),
+              });
+            }
+          : undefined
+      }
+      onClick={canDragOut ? undefined : () => onPaste(entry)}
       onKeyDown={handleKeyDown}
-      title={isImage ? '点击直接粘贴原图到当前窗口' : '点击卡片任意区域直接粘贴到当前输入框'}
-      className="fluent-card fluent-card-item group relative flex cursor-pointer flex-col gap-1.5 rounded-xl px-3 py-2.5 text-left"
+      title={
+        isImage
+          ? '点击直接粘贴原图到当前窗口'
+          : '点击直接粘贴 · 拖到左侧栏图标可投递到待办便签或快捷指令'
+      }
+      className="fluent-card fluent-card-item group relative flex cursor-pointer flex-col gap-1.5 rounded-xl px-3 py-2.5 text-left select-none"
       style={
         activeFeedback
           ? { borderColor: 'var(--success)' }
@@ -154,7 +185,10 @@ export const ClipboardEntryCard = memo(function ClipboardEntryCard({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div
+          className="flex shrink-0 items-center gap-0.5"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <button
             type="button"
             aria-label={isImage ? '仅复制图片到剪贴板' : '仅复制到剪贴板'}

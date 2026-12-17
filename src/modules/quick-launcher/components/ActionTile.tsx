@@ -15,7 +15,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { type KeyboardEvent, memo } from 'react';
+import { type KeyboardEvent, memo, type PointerEvent as ReactPointerEvent } from 'react';
 
 import { ACCENT_GRADIENTS } from '../constants';
 import type { QuickActionItem } from '../types';
@@ -23,6 +23,10 @@ import type { QuickActionItem } from '../types';
 interface ActionTileProps {
   item: QuickActionItem;
   justExecuted: boolean;
+  sortEnabled?: boolean;
+  dragging?: boolean;
+  dropHighlight?: 'before' | 'after' | null;
+  onDragPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
   onRun: (item: QuickActionItem) => void;
   onEdit: (item: QuickActionItem) => void;
   onTogglePin: (id: string) => void;
@@ -62,6 +66,10 @@ function renderActionIcon(item: QuickActionItem) {
 export const ActionTile = memo(function ActionTile({
   item,
   justExecuted,
+  sortEnabled = false,
+  dragging = false,
+  dropHighlight = null,
+  onDragPointerDown,
   onRun,
   onEdit,
   onTogglePin,
@@ -81,16 +89,28 @@ export const ActionTile = memo(function ActionTile({
     <div
       role="button"
       tabIndex={0}
-      onClick={() => onRun(item)}
+      data-sort-id={sortEnabled ? item.id : undefined}
+      onPointerDown={sortEnabled ? onDragPointerDown : undefined}
+      onClick={sortEnabled ? undefined : () => onRun(item)}
       onKeyDown={handleKeyDown}
-      title={`点击启动「${item.name}」\n${item.target}`}
-      className="fluent-card fluent-card-item group relative flex cursor-pointer flex-col justify-between gap-2 rounded-xl p-2.5 text-left select-none"
+      title={`点击启动「${item.name}」${sortEnabled ? ' · 按住拖拉拽可排序' : ''}\n${item.target}`}
+      className={`fluent-card fluent-card-item group relative flex cursor-pointer flex-col justify-between gap-2 rounded-xl p-2.5 text-left transition-all duration-150 select-none ${
+        dragging ? 'scale-[0.97] opacity-35' : ''
+      }`}
       style={
-        justExecuted
-          ? { borderColor: 'var(--success)' }
-          : item.pinned
-            ? { borderColor: 'var(--accent-ring)' }
-            : undefined
+        dropHighlight
+          ? {
+              borderColor: 'var(--accent)',
+              boxShadow:
+                dropHighlight === 'before'
+                  ? 'inset 3px 0 0 0 var(--accent)'
+                  : 'inset -3px 0 0 0 var(--accent)',
+            }
+          : justExecuted
+            ? { borderColor: 'var(--success)' }
+            : item.pinned
+              ? { borderColor: 'var(--accent-ring)' }
+              : undefined
       }
     >
       <div className="flex items-start justify-between gap-1.5">
@@ -101,7 +121,10 @@ export const ActionTile = memo(function ActionTile({
           {justExecuted ? <Check className="h-4 w-4" /> : renderActionIcon(item)}
         </div>
 
-        <div className="fluent-fade-actions flex shrink-0 items-center gap-0.5">
+        <div
+          className="fluent-fade-actions flex shrink-0 items-center gap-0.5"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <button
             type="button"
             aria-label="编辑快捷指令"
