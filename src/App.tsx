@@ -1,15 +1,23 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
+import { toBridgeError } from '@/bridge/runtime';
 import { widgetBridge } from '@/bridge/widgetBridge';
+import { DragTransferOverlay } from '@/components/DragTransferOverlay';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { SidebarShell } from '@/components/SidebarShell';
+import { useHomeStore } from '@/modules/home/store/useHomeStore';
 import { getModuleById, REGISTERED_MODULES } from '@/modules/registry';
+import { buildPluginGradient, resolvePluginIcon } from '@/plugins/pluginIcons';
 import { useDockStore } from '@/store/useDockStore';
+import { usePluginStore } from '@/store/usePluginStore';
 import { useToastStore } from '@/store/useToastStore';
 import type { ResizeDirection } from '@/types/dock';
 import type { DockModuleDefinition, DockModuleHostContext } from '@/types/module';
-import type { WidgetId } from '@/types/widget';
+import { fromPluginTabId, toPluginTabId } from '@/types/plugin';
+import { toPluginWidgetId, type WidgetId } from '@/types/widget';
+import { registerCrossAppDropExecutor } from '@/utils/dragTransferBus';
+import { executeCrossAppDrop } from '@/widgets/crossAppDropHandler';
 import { getWidgetByModuleId, WIDGET_REGISTRY } from '@/widgets/registry';
 
 const ModuleManagerPanel = lazy(() =>
@@ -20,6 +28,12 @@ const SettingsPanel = lazy(() =>
 );
 const AppSettingsView = lazy(() =>
   import('@/widgets/AppSettingsView').then((m) => ({ default: m.AppSettingsView })),
+);
+const PluginRuntimeHost = lazy(() =>
+  import('@/plugins/PluginRuntimeHost').then((m) => ({ default: m.PluginRuntimeHost })),
+);
+const PluginSettingsView = lazy(() =>
+  import('@/plugins/PluginSettingsView').then((m) => ({ default: m.PluginSettingsView })),
 );
 
 const CONFIGURABLE_MODULE_IDS: ReadonlySet<string> = new Set(
@@ -116,6 +130,85 @@ export function App() {
 
   const notify = useToastStore((s) => s.notify);
 
+  const {
+    homeSlots,
+    desktopWidgetStates,
+    homeHydrated,
+    initHome,
+    toggleHomeWidgetEnabled,
+    toggleHomeWidgetSize,
+    togglePinToDesktop,
+  } = useHomeStore(
+    useShallow((s) => ({
+      homeSlots: s.slots,
+      desktopWidgetStates: s.desktopStates,
+      homeHydrated: s.hydrated,
+      initHome: s.init,
+      toggleHomeWidgetEnabled: s.toggleWidgetEnabled,
+      toggleHomeWidgetSize: s.toggleWidgetSize,
+      togglePinToDesktop: s.togglePinToDesktop,
+    })),
+  );
+
+  const homeEnabledWidgetIds = useMemo(
+    () => new Set<string>(homeSlots.filter((s) => s.enabled).map((s) => s.id)),
+    [homeSlots],
+  );
+
+  const pinnedDesktopWidgetIds = useMemo(
+    () => new Set<string>(desktopWidgetStates.filter((s) => s.open).map((s) => s.widgetId)),
+    [desktopWidgetStates],
+  );
+
+  const {
+    storeUrl,
+    storeName,
+    catalog,
+    catalogLoading,
+    catalogError,
+    installedPlugins,
+    busyPluginIds,
+    initPlugins,
+    refreshCatalog,
+    setStoreUrl,
+    installPlugin,
+    setPluginEnabled,
+    uninstallPlugin,
+  } = usePluginStore(
+    useShallow((s) => ({
+      storeUrl: s.storeUrl,
+      storeName: s.storeName,
+      catalog: s.catalog,
+      catalogLoading: s.catalogLoading,
+      catalogError: s.catalogError,
+      installedPlugins: s.installed,
+      busyPluginIds: s.busyIds,
+      initPlugins: s.init,
+      refreshCatalog: s.refreshCatalog,
+      setStoreUrl: s.setStoreUrl,
+      installPlugin: s.installPlugin,
+      setPluginEnabled: s.setPluginEnabled,
+      uninstallPlugin: s.uninstallPlugin,
+    })),
+  );
+
+  useEffect(() => {
+    let disposed = false;
+    let cleanup: (() => void) | undefined;
+    void initPlugins()
+      .then((fn) => {
+        if (disposed) fn();
+        else cleanup = fn;
+      })
+      .catch((err) => {
+        console.error('[App] plugin store init error:', err);
+      });
+    return () => {
+      disposed = true;
+      cleanup?.();
+    };
+  }, [initPlugins]);
+
   useEffect(() => {
     let disposed = false;
     let cleanup: (() => void) | undefined;
@@ -211,6 +304,12 @@ export function App() {
     };
   }, [setFocusable]);
 
+  useEffect(() => {
+    return registerCrossAppDropExecutor((targetApp, payload) =>
+      executeCrossAppDrop(targetApp, payload, notify),
+    );
+  }, [notify]);
+
   const handleExpand = useCallback(() => {
     void setExpanded(true);
   }, [setExpanded]);
@@ -244,34 +343,169 @@ export function App() {
 
   const handleReorderModules = useCallback(
     (fromId: string, toId: string) => {
+      if (fromPluginTabId(fromId) || fromPluginTabId(toId)) {
+        return;
+      }
       void reorderEnabledModules(fromId, toId);
     },
     [reorderEnabledModules],
   );
 
   const [moduleSettingsWidgetId, setModuleSettingsWidgetId] = useState<WidgetId | null>(null);
+  const [settingsPluginId, setSettingsPluginId] = useState<string | null>(null);
 
   const handleToggleModuleManager = useCallback(() => {
     setModuleSettingsWidgetId(null);
+    setSettingsPluginId(null);
     toggleShellOverlay('modules');
   }, [toggleShellOverlay]);
 
   const handleToggleSettings = useCallback(() => {
     setModuleSettingsWidgetId(null);
+    setSettingsPluginId(null);
     toggleShellOverlay('settings');
   }, [toggleShellOverlay]);
 
   const handleCloseOverlay = useCallback(() => {
     setModuleSettingsWidgetId(null);
+    setSettingsPluginId(null);
     setShellOverlay('none');
   }, [setShellOverlay]);
 
   const handleOpenModuleSettings = useCallback((moduleId: string) => {
     const widget = getWidgetByModuleId(moduleId);
     if (widget) {
+      setSettingsPluginId(null);
       setModuleSettingsWidgetId(widget.id);
     }
   }, []);
+
+  const handleOpenPlugin = useCallback(
+    (pluginId: string) => {
+      setSettingsPluginId(null);
+      setModuleSettingsWidgetId(null);
+      setActiveModuleId(toPluginTabId(pluginId));
+    },
+    [setActiveModuleId],
+  );
+
+  const handleOpenPluginSettings = useCallback(
+    (pluginId: string) => {
+      setModuleSettingsWidgetId(null);
+      setSettingsPluginId(pluginId);
+      setShellOverlay('modules');
+    },
+    [setShellOverlay],
+  );
+
+  const handleSaveStoreUrl = useCallback(
+    async (url: string) => {
+      try {
+        await setStoreUrl(url);
+        notify('商店源地址已更新并刷新目录', 'success');
+      } catch (err) {
+        notify(toBridgeError(err, '更新商店源地址失败').message, 'error');
+      }
+    },
+    [notify, setStoreUrl],
+  );
+
+  const handleInstallPlugin = useCallback(
+    async (pluginId: string) => {
+      try {
+        const record = await installPlugin(pluginId);
+        notify(`已下载并安装「${record.manifest.name}」，可直接使用`, 'success');
+      } catch (err) {
+        notify(toBridgeError(err, '下载安装模块失败').message, 'error', 3600);
+      }
+    },
+    [installPlugin, notify],
+  );
+
+  const handleTogglePluginEnabled = useCallback(
+    async (pluginId: string, enabled: boolean) => {
+      try {
+        const target = installedPlugins.find((p) => p.id === pluginId);
+        await setPluginEnabled(pluginId, enabled);
+        if (!enabled && activeModuleId === toPluginTabId(pluginId)) {
+          setActiveModuleId('home');
+        }
+        notify(
+          enabled
+            ? `已启用「${target?.manifest.name ?? pluginId}」`
+            : `已停止「${target?.manifest.name ?? pluginId}」并释放沙箱实例`,
+          enabled ? 'success' : 'info',
+        );
+      } catch (err) {
+        notify(toBridgeError(err, '切换模块运行状态失败').message, 'error');
+      }
+    },
+    [activeModuleId, installedPlugins, notify, setActiveModuleId, setPluginEnabled],
+  );
+
+  const handleUninstallPlugin = useCallback(
+    async (pluginId: string) => {
+      try {
+        const target = installedPlugins.find((p) => p.id === pluginId);
+        await uninstallPlugin(pluginId, true);
+        if (activeModuleId === toPluginTabId(pluginId)) {
+          setActiveModuleId('home');
+        }
+        if (settingsPluginId === pluginId) {
+          setSettingsPluginId(null);
+        }
+        notify(`已彻底卸载「${target?.manifest.name ?? pluginId}」`, 'info');
+      } catch (err) {
+        notify(toBridgeError(err, '卸载模块失败').message, 'error');
+      }
+    },
+    [
+      activeModuleId,
+      installedPlugins,
+      notify,
+      setActiveModuleId,
+      settingsPluginId,
+      uninstallPlugin,
+    ],
+  );
+
+  const handleRequestPluginFocus = useCallback(() => {
+    void setFocusable(true);
+  }, [setFocusable]);
+
+  const handleTogglePluginHome = useCallback(
+    async (pluginId: string) => {
+      if (!homeHydrated) {
+        await initHome();
+      }
+      const widgetId = toPluginWidgetId(pluginId);
+      const wasEnabled = homeEnabledWidgetIds.has(widgetId);
+      await toggleHomeWidgetEnabled(widgetId);
+      const target = installedPlugins.find((p) => p.id === pluginId);
+      notify(
+        wasEnabled
+          ? `已将「${target?.manifest.name ?? pluginId}」从首页移出`
+          : `已将「${target?.manifest.name ?? pluginId}」添加到「我的工作台」首页`,
+        wasEnabled ? 'info' : 'success',
+      );
+    },
+    [
+      homeEnabledWidgetIds,
+      homeHydrated,
+      initHome,
+      installedPlugins,
+      notify,
+      toggleHomeWidgetEnabled,
+    ],
+  );
+
+  const handleTogglePluginDesktop = useCallback(
+    async (pluginId: string) => {
+      const widgetId = toPluginWidgetId(pluginId);
+      await togglePinToDesktop(widgetId);
+    },
+    [togglePinToDesktop],
+  );
 
   const handleToggleModule = useCallback(
     (id: string) => {
@@ -295,15 +529,58 @@ export function App() {
     [edge, theme, isModuleVisible, acquireDragLock, notify, setActiveModuleId],
   );
 
-  const activeTabs = useMemo(
+  const activeTabs = useMemo(() => {
+    const builtinTabs = enabledModules
+      .map((id) => getModuleById(id))
+      .filter((mod): mod is DockModuleDefinition => Boolean(mod));
+
+    const fallbackComponent = REGISTERED_MODULES[0]?.component ?? (() => null);
+    const pluginTabs: DockModuleDefinition[] = installedPlugins
+      .filter((item) => item.enabled)
+      .map((item) => ({
+        id: toPluginTabId(item.id),
+        name: item.manifest.name,
+        description: item.manifest.description,
+        version: item.manifest.version,
+        category: 'utility',
+        accentGradient: buildPluginGradient(
+          item.manifest.accentColor,
+          item.manifest.accentGradient,
+        ),
+        icon: resolvePluginIcon(item.manifest.iconName),
+        enabledByDefault: false,
+        component: fallbackComponent,
+      }));
+
+    return [...builtinTabs, ...pluginTabs];
+  }, [enabledModules, installedPlugins]);
+
+  const activePluginId = fromPluginTabId(activeModuleId);
+  const activePlugin = useMemo(
     () =>
-      enabledModules
-        .map((id) => getModuleById(id))
-        .filter((mod): mod is DockModuleDefinition => Boolean(mod)),
-    [enabledModules],
+      activePluginId
+        ? (installedPlugins.find((item) => item.id === activePluginId && item.enabled) ?? null)
+        : null,
+    [activePluginId, installedPlugins],
   );
 
-  const activeModule = getModuleById(activeModuleId) ?? activeTabs[0] ?? REGISTERED_MODULES[0];
+  const settingsPlugin = useMemo(
+    () =>
+      settingsPluginId
+        ? (installedPlugins.find((item) => item.id === settingsPluginId) ?? null)
+        : null,
+    [installedPlugins, settingsPluginId],
+  );
+
+  useEffect(() => {
+    if (activePluginId && !activePlugin) {
+      setActiveModuleId('home');
+    }
+  }, [activePlugin, activePluginId, setActiveModuleId]);
+
+  const activeModule = activePlugin
+    ? null
+    : (getModuleById(activeModuleId) ?? activeTabs[0] ?? REGISTERED_MODULES[0]);
   const ActiveModuleComponent = activeModule?.component;
 
   // 等 Rust 确认真实 enabledModules 后再挂载后台积木服务，避免已停用积木短暂初始化又卸载
@@ -360,7 +637,28 @@ export function App() {
           inert={shellOverlay !== 'none' ? true : undefined}
           className={`min-h-0 min-w-0 flex-1 flex-col ${shellOverlay === 'none' ? 'fluent-enter flex' : 'hidden'}`}
         >
-          {ActiveModuleComponent && activeModule ? (
+          {activePlugin ? (
+            <ErrorBoundary
+              variant="module"
+              resetKey={`plugin:${activePlugin.id}:${activePlugin.installedAt}`}
+              label={activePlugin.manifest.name}
+              onFallbackAction={handleToggleModuleManager}
+              fallbackActionLabel="积木与商店"
+            >
+              <Suspense fallback={null}>
+                <PluginRuntimeHost
+                  plugin={activePlugin}
+                  theme={theme}
+                  pinnedDesktop={pinnedDesktopWidgetIds.has(toPluginWidgetId(activePlugin.id))}
+                  onNotify={notify}
+                  onRequestFocus={handleRequestPluginFocus}
+                  onTogglePinDesktop={(pid) => void handleTogglePluginDesktop(pid)}
+                  onOpenSettings={handleOpenPluginSettings}
+                  onStopPlugin={(pid) => void handleTogglePluginEnabled(pid, false)}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          ) : ActiveModuleComponent && activeModule ? (
             <ErrorBoundary
               variant="module"
               resetKey={activeModule.id}
@@ -379,13 +677,33 @@ export function App() {
           <div className="fluent-enter flex min-h-0 min-w-0 flex-1 flex-col">
             <ErrorBoundary
               variant="module"
-              resetKey={moduleSettingsWidgetId ?? 'modules'}
-              label="积木扩展管理"
+              resetKey={settingsPlugin?.id ?? moduleSettingsWidgetId ?? 'modules'}
+              label="积木扩展与商店"
               onFallbackAction={handleCloseOverlay}
               fallbackActionLabel="返回工作台"
             >
               <Suspense fallback={null}>
-                {moduleSettingsWidgetId ? (
+                {settingsPlugin ? (
+                  <PluginSettingsView
+                    plugin={settingsPlugin}
+                    busy={Boolean(busyPluginIds[settingsPlugin.id])}
+                    homeSlot={(() => {
+                      const wid = toPluginWidgetId(settingsPlugin.id);
+                      const slot = homeSlots.find((s) => s.id === wid);
+                      return {
+                        enabled: Boolean(slot?.enabled),
+                        size: slot?.size ?? 'full',
+                        onToggleEnabled: () => void handleTogglePluginHome(settingsPlugin.id),
+                        onToggleSize: () => void toggleHomeWidgetSize(wid),
+                      };
+                    })()}
+                    onBack={() => setSettingsPluginId(null)}
+                    onOpenPlugin={handleOpenPlugin}
+                    onToggleEnabled={(pid, en) => void handleTogglePluginEnabled(pid, en)}
+                    onUninstall={(pid) => void handleUninstallPlugin(pid)}
+                    onNotify={notify}
+                  />
+                ) : moduleSettingsWidgetId ? (
                   <AppSettingsView
                     widgetId={moduleSettingsWidgetId}
                     onBack={() => setModuleSettingsWidgetId(null)}
@@ -401,9 +719,29 @@ export function App() {
                     enabledModules={enabledModules}
                     configurableModuleIds={CONFIGURABLE_MODULE_IDS}
                     isHorizontal={edge === 'top'}
+                    installedPlugins={installedPlugins}
+                    homeWidgetIds={homeEnabledWidgetIds}
+                    pinnedDesktopWidgetIds={pinnedDesktopWidgetIds}
+                    storeUrl={storeUrl}
+                    storeName={storeName}
+                    catalog={catalog}
+                    catalogLoading={catalogLoading}
+                    catalogError={catalogError}
+                    busyPluginIds={busyPluginIds}
+                    onAcquireDragLock={acquireDragLock}
                     onToggleModule={handleToggleModule}
+                    onReorderModules={handleReorderModules}
                     onOpenModule={setActiveModuleId}
                     onOpenModuleSettings={handleOpenModuleSettings}
+                    onRefreshCatalog={() => void refreshCatalog()}
+                    onSaveStoreUrl={handleSaveStoreUrl}
+                    onInstallPlugin={handleInstallPlugin}
+                    onTogglePluginEnabled={handleTogglePluginEnabled}
+                    onTogglePluginHome={handleTogglePluginHome}
+                    onTogglePluginDesktop={handleTogglePluginDesktop}
+                    onUninstallPlugin={handleUninstallPlugin}
+                    onOpenPlugin={handleOpenPlugin}
+                    onOpenPluginSettings={handleOpenPluginSettings}
                     onClose={handleCloseOverlay}
                   />
                 )}
@@ -440,6 +778,7 @@ export function App() {
           </div>
         ) : null}
       </SidebarShell>
+      <DragTransferOverlay />
     </>
   );
 }
