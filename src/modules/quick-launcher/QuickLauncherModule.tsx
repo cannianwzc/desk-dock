@@ -258,7 +258,7 @@ export const QuickLauncherModule = memo(function QuickLauncherModule({ host }: D
           title="新建快捷指令"
           onClick={handleOpenCreate}
           className="fluent-pill inline-flex h-7.5 w-7.5 shrink-0 cursor-pointer items-center justify-center rounded-xl text-white"
-          style={{ background: 'var(--accent)' }}
+          style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
         >
           <Plus className="h-3.5 w-3.5" />
         </button>

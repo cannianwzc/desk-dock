@@ -374,7 +374,7 @@ export const GroupTabs = memo(function GroupTabs({
                     isDropTarget
                       ? {
                           background: 'var(--accent)',
-                          color: '#ffffff',
+                          color: 'var(--on-accent)',
                           boxShadow: 'var(--shadow-card-hover)',
                         }
                       : isActive
@@ -404,7 +404,10 @@ export const GroupTabs = memo(function GroupTabs({
                         className="rounded-full px-1.5 py-px text-[10px] font-semibold"
                         style={
                           isDropTarget
-                            ? { background: 'rgba(255,255,255,0.24)', color: '#ffffff' }
+                            ? {
+                                background: 'var(--surface-subtle-hover)',
+                                color: 'var(--on-accent)',
+                              }
                             : isActive
                               ? { background: 'var(--accent-soft)', color: 'var(--accent)' }
                               : {
@@ -426,7 +429,7 @@ export const GroupTabs = memo(function GroupTabs({
                       title={`移除分组「${group.name}」`}
                       onClick={() => void onRemove(group.id)}
                       className="mr-1 cursor-pointer rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-100"
-                      style={{ color: isDropTarget ? '#ffffff' : 'var(--text-muted)' }}
+                      style={{ color: isDropTarget ? 'var(--on-accent)' : 'var(--text-muted)' }}
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -482,7 +485,7 @@ export const GroupTabs = memo(function GroupTabs({
           <button
             type="submit"
             className="fluent-pill cursor-pointer rounded-xl px-3 py-1.5 text-xs font-medium text-white"
-            style={{ background: 'var(--accent)' }}
+            style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
           >
             创建
           </button>

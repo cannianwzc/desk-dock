@@ -241,7 +241,7 @@ export const ActionEditor = memo(function ActionEditor({
           <button
             type="submit"
             className="fluent-pill cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium text-white"
-            style={{ background: 'var(--accent)' }}
+            style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
           >
             {initialItem ? '保存' : '添加'}
           </button>

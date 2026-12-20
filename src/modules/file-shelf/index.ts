@@ -11,7 +11,7 @@ export const fileShelfModule: DockModuleDefinition = {
   description: '拖拽文件与文件夹分组收纳，一键打开定位，不改原文件',
   category: 'file',
   icon: FolderKanban,
-  accentGradient: 'linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%)',
+  accentGradient: 'var(--icon-dusk)',
   core: true,
   enabledByDefault: true,
   component: FileShelfModule,

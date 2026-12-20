@@ -742,7 +742,7 @@ export const FileShelfModule = memo(function FileShelfModule({ host }: DockModul
               {targetGroupName ? (
                 <span
                   className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold text-white"
-                  style={{ background: 'var(--accent)' }}
+                  style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
                 >
                   移至「{targetGroupName}」
                 </span>
