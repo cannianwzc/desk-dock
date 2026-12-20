@@ -1,4 +1,4 @@
-import { CheckSquare, ClipboardList, Clock, FolderKanban, Zap } from 'lucide-react';
+import { CheckSquare, ClipboardList, Clock, FolderKanban, StickyNote, Zap } from 'lucide-react';
 import { type ComponentType, createElement, memo } from 'react';
 
 import { buildPluginGradient, resolvePluginIcon } from '@/plugins/pluginIcons';
@@ -19,6 +19,7 @@ import { ClipboardWidget } from './ClipboardWidget';
 import { ClockWidget } from './ClockWidget';
 import { FilesWidget } from './FilesWidget';
 import { LauncherWidget } from './LauncherWidget';
+import { NotesWidget } from './NotesWidget';
 import { PluginWidgetBody } from './PluginWidget';
 import { TodosWidget } from './TodosWidget';
 import { useInstalledPlugins } from './useInstalledPlugins';
@@ -34,7 +35,7 @@ export const WIDGET_REGISTRY: readonly WidgetDefinition[] = [
     name: '时钟问候',
     description: '实时时间、日期星期与时段问候',
     defaultSize: 'half',
-    accentGradient: 'linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%)',
+    accentGradient: 'var(--icon-rose)',
     icon: Clock,
     component: ClockWidget,
     settingsSchema: [
@@ -80,39 +81,41 @@ export const WIDGET_REGISTRY: readonly WidgetDefinition[] = [
   },
   {
     id: 'todos',
-    name: '待办与便签',
-    description: '同屏展示待办清单与便签卡片，支持快速勾选与录入',
+    name: '待办清单',
+    description: '专注待办任务、优先级筛选与检查项进度，支持多卡片分视图配置',
     defaultSize: 'half',
     targetModuleId: 'quick-notes',
-    accentGradient: 'linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)',
+    accentGradient: 'var(--icon-rose)',
     icon: CheckSquare,
     component: TodosWidget,
     settingsSchema: [
       {
         id: 'todos-display',
-        title: '内容展示与录入',
+        title: '内容筛选与录入',
         fields: [
           {
             key: 'displayMode',
             type: 'segmented',
             label: '展示范围',
-            description: '自由控制首页卡片与桌面透明框展示的内容类型',
+            description: '默认仅展示待办；也可切为混排视图',
             options: [
-              { value: 'all', label: '待办 + 便签' },
               { value: 'todo', label: '仅待办' },
+              { value: 'all', label: '待办 + 便签' },
               { value: 'note', label: '仅便签' },
             ],
-            defaultValue: 'all',
+            defaultValue: 'todo',
           },
           {
-            key: 'defaultAddKind',
+            key: 'priorityFilter',
             type: 'segmented',
-            label: '快捷输入框默认类型',
+            label: '优先级筛选',
+            description: '可在首页放多个待办卡片，分别专注「紧急」或「全部」',
             options: [
-              { value: 'todo', label: '新建待办' },
-              { value: 'note', label: '新建便签' },
+              { value: 'all', label: '全部' },
+              { value: 'important', label: '重要及以上' },
+              { value: 'urgent', label: '仅紧急' },
             ],
-            defaultValue: 'todo',
+            defaultValue: 'all',
           },
           {
             key: 'showCompleted',
@@ -128,6 +131,51 @@ export const WIDGET_REGISTRY: readonly WidgetDefinition[] = [
             max: 12,
             step: 1,
             unit: ' 条',
+            defaultValue: 8,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'notes',
+    name: '随手便签',
+    description: '独立便签卡片，支持多行速记、双击编辑、置顶与一键复制',
+    defaultSize: 'half',
+    targetModuleId: 'quick-notes',
+    accentGradient: 'linear-gradient(135deg, var(--warning), var(--tone-glow))',
+    icon: StickyNote,
+    component: NotesWidget,
+    settingsSchema: [
+      {
+        id: 'notes-display',
+        title: '便签展示与录入',
+        fields: [
+          {
+            key: 'scope',
+            type: 'segmented',
+            label: '展示范围',
+            description: '可按需放一张「全部便签」和一张「置顶便签」卡片',
+            options: [
+              { value: 'all', label: '全部便签' },
+              { value: 'pinned', label: '仅已置顶' },
+            ],
+            defaultValue: 'all',
+          },
+          {
+            key: 'showComposer',
+            type: 'toggle',
+            label: '显示顶部速记输入框',
+            defaultValue: true,
+          },
+          {
+            key: 'maxItems',
+            type: 'slider',
+            label: '最多显示条数',
+            min: 2,
+            max: 12,
+            step: 1,
+            unit: ' 条',
             defaultValue: 6,
           },
         ],
@@ -140,7 +188,7 @@ export const WIDGET_REGISTRY: readonly WidgetDefinition[] = [
     description: '一键触发截图、锁屏、常用网页与本地应用',
     defaultSize: 'full',
     targetModuleId: 'quick-launcher',
-    accentGradient: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)',
+    accentGradient: 'var(--icon-dusk)',
     icon: Zap,
     component: LauncherWidget,
     settingsSchema: [
@@ -148,6 +196,19 @@ export const WIDGET_REGISTRY: readonly WidgetDefinition[] = [
         id: 'launcher-layout',
         title: '排版与数量',
         fields: [
+          {
+            key: 'kindFilter',
+            type: 'select',
+            label: '指令分类筛选',
+            description: '可拖出多个快捷指令卡片，分别展示网页、本地应用或系统动作',
+            options: [
+              { value: 'all', label: '全部指令' },
+              { value: 'app', label: '仅本地应用 / 文件' },
+              { value: 'url', label: '仅常用网页' },
+              { value: 'system', label: '仅系统动作' },
+            ],
+            defaultValue: 'all',
+          },
           {
             key: 'columns',
             type: 'segmented',
@@ -179,7 +240,7 @@ export const WIDGET_REGISTRY: readonly WidgetDefinition[] = [
     description: '一键直达常用文件与文件夹索引',
     defaultSize: 'full',
     targetModuleId: 'file-shelf',
-    accentGradient: 'linear-gradient(135deg, #0078d4 0%, #0ea5e9 100%)',
+    accentGradient: 'var(--icon-dusk)',
     icon: FolderKanban,
     component: FilesWidget,
     settingsSchema: [
@@ -188,14 +249,15 @@ export const WIDGET_REGISTRY: readonly WidgetDefinition[] = [
         title: '展示规则',
         fields: [
           {
-            key: 'scope',
-            type: 'segmented',
-            label: '文件来源',
+            key: 'groupId',
+            type: 'select',
+            label: '绑定文件分类 / 分组',
+            description: '可在首页拖出多个文件格卡片，分别绑定不同的文件分组',
             options: [
-              { value: 'activeGroup', label: '当前分组优先' },
-              { value: 'all', label: '全部分组' },
+              { value: '__active__', label: '跟随当前分组' },
+              { value: '__all__', label: '全部分组' },
             ],
-            defaultValue: 'activeGroup',
+            defaultValue: '__active__',
           },
           {
             key: 'columns',
@@ -227,7 +289,7 @@ export const WIDGET_REGISTRY: readonly WidgetDefinition[] = [
     description: '展示最近复制内容，点击即刻粘贴或复制',
     defaultSize: 'full',
     targetModuleId: 'clipboard-history',
-    accentGradient: 'linear-gradient(135deg, #0d9488 0%, #10b981 100%)',
+    accentGradient: 'var(--icon-sage)',
     icon: ClipboardList,
     component: ClipboardWidget,
     settingsSchema: [
@@ -235,6 +297,19 @@ export const WIDGET_REGISTRY: readonly WidgetDefinition[] = [
         id: 'clipboard-behavior',
         title: '展示与点击行为',
         fields: [
+          {
+            key: 'kindFilter',
+            type: 'select',
+            label: '记录类型筛选',
+            description: '可分别放纯文本剪贴板与截图剪贴板卡片',
+            options: [
+              { value: 'all', label: '全部记录' },
+              { value: 'text', label: '仅文本记录' },
+              { value: 'image', label: '仅图片截图' },
+              { value: 'pinned', label: '仅已置顶' },
+            ],
+            defaultValue: 'all',
+          },
           {
             key: 'clickAction',
             type: 'segmented',

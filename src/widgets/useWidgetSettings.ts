@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { storageBridge } from '@/bridge/storageBridge';
 import type { SettingPrimitiveValue, SettingValuesMap } from '@/types/settings';
@@ -120,12 +120,13 @@ function readMerged(widgetId: WidgetId): SettingValuesMap {
 
 /**
  * 读取并实时订阅单个应用/微组件的专属配置（跨主窗口与桌面微组件窗口自动同步）。
+ * 若传入 `instanceConfig`，则以该首页实例的独立配置覆盖全局默认值。
  */
-export function useWidgetSettings(widgetId: WidgetId) {
-  const [values, setValues] = useState<SettingValuesMap>(() => readMerged(widgetId));
+export function useWidgetSettings(widgetId: WidgetId, instanceConfig?: SettingValuesMap) {
+  const [baseValues, setBaseValues] = useState<SettingValuesMap>(() => readMerged(widgetId));
 
   useEffect(() => {
-    const sync = () => setValues(readMerged(widgetId));
+    const sync = () => setBaseValues(readMerged(widgetId));
     listeners.add(sync);
     sync();
     void ensureLoaded().then(sync);
@@ -133,6 +134,11 @@ export function useWidgetSettings(widgetId: WidgetId) {
       listeners.delete(sync);
     };
   }, [widgetId]);
+
+  const values = useMemo<SettingValuesMap>(
+    () => (instanceConfig ? { ...baseValues, ...instanceConfig } : baseValues),
+    [baseValues, instanceConfig],
+  );
 
   const setSetting = useCallback(
     (key: string, value: SettingPrimitiveValue) => {

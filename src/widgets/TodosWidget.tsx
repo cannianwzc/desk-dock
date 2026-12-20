@@ -1,4 +1,14 @@
-import { CheckCircle2, Circle, GripVertical, Pin, Plus, StickyNote } from 'lucide-react';
+import {
+  Check,
+  CheckSquare,
+  FileText,
+  Flag,
+  GripVertical,
+  Pin,
+  Plus,
+  StickyNote,
+  X,
+} from 'lucide-react';
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -17,10 +27,18 @@ import { finishExternalCrossAppDrag, updateExternalCrossAppDrag } from '@/utils/
 import { type DropPlacement, moveItemById, usePointerGridSort } from '@/utils/usePointerGridSort';
 import { useWidgetSettings } from './useWidgetSettings';
 
+interface StoredSubtask {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
 interface StoredNoteItem {
   id: string;
   kind: 'todo' | 'note';
   content: string;
+  detail?: string;
+  subtasks?: StoredSubtask[];
   done: boolean;
   pinned: boolean;
   priority: 'normal' | 'high' | 'urgent';
@@ -38,25 +56,60 @@ type ViewFilter = 'all' | 'todo' | 'note';
 const NOTES_MODULE_ID = 'quick-notes';
 const EMPTY_NOTES: StoredNotesData = { version: 1, items: [] };
 
+const PRIORITY_BORDER: Record<StoredNoteItem['priority'], string> = {
+  normal: 'color-mix(in srgb, var(--text-muted) 68%, transparent)',
+  high: 'var(--warning)',
+  urgent: 'var(--danger)',
+};
+
+const NEXT_PRIORITY: Record<StoredNoteItem['priority'], StoredNoteItem['priority']> = {
+  normal: 'high',
+  high: 'urgent',
+  urgent: 'normal',
+};
+
+function formatShortTime(ts: number): string {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  if (sameDay) return `${hh}:${mm}`;
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
 export const TodosWidget = memo(function TodosWidget({
   mode,
   size,
+  instanceConfig,
   acquireDragLock,
   notify,
 }: WidgetComponentProps) {
-  const { values } = useWidgetSettings('todos');
+  const { values } = useWidgetSettings('todos', instanceConfig);
   const displayMode: ViewFilter =
-    values.displayMode === 'todo' || values.displayMode === 'note' ? values.displayMode : 'all';
-  const defaultAddKind: 'todo' | 'note' = values.defaultAddKind === 'note' ? 'note' : 'todo';
+    values.displayMode === 'all' || values.displayMode === 'note' ? values.displayMode : 'todo';
+  const priorityFilter =
+    values.priorityFilter === 'urgent' || values.priorityFilter === 'important'
+      ? values.priorityFilter
+      : 'all';
+  const defaultAddKind: 'todo' | 'note' = displayMode === 'note' ? 'note' : 'todo';
   const showCompleted = Boolean(values.showCompleted);
-  const configuredMax = typeof values.maxItems === 'number' ? values.maxItems : 6;
+  const configuredMax = typeof values.maxItems === 'number' ? values.maxItems : 8;
 
   const [items, setItems] = useState<StoredNoteItem[]>([]);
   const [draft, setDraft] = useState('');
   const [addKind, setAddKind] = useState<'todo' | 'note'>(defaultAddKind);
   const [quickFilter, setQuickFilter] = useState<ViewFilter>('all');
-  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
-  const [editingDraft, setEditingDraft] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detailDraft, setDetailDraft] = useState('');
+  const [subtaskDraft, setSubtaskDraft] = useState('');
+  const [boxWidth, setBoxWidth] = useState(460);
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
 
   useEffect(() => {
@@ -66,6 +119,17 @@ export const TodosWidget = memo(function TodosWidget({
   useEffect(() => {
     setQuickFilter(displayMode);
   }, [displayMode]);
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const update = () => setBoxWidth(el.clientWidth || 460);
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const reload = useCallback(async () => {
     const loaded = await storageBridge.loadModule<StoredNotesData>(NOTES_MODULE_ID, EMPTY_NOTES);
@@ -96,15 +160,18 @@ export const TodosWidget = memo(function TodosWidget({
   }, [reload]);
 
   const activeFilter: ViewFilter = displayMode === 'all' ? quickFilter : displayMode;
+  const isWideSplit = boxWidth >= 420;
 
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
       if (activeFilter === 'todo' && item.kind !== 'todo') return false;
       if (activeFilter === 'note' && item.kind !== 'note') return false;
       if (item.kind === 'todo' && item.done && !showCompleted) return false;
+      if (priorityFilter === 'urgent' && item.priority !== 'urgent') return false;
+      if (priorityFilter === 'important' && item.priority === 'normal') return false;
       return true;
     });
-  }, [activeFilter, items, showCompleted]);
+  }, [activeFilter, items, priorityFilter, showCompleted]);
 
   const todoCount = useMemo(
     () => items.filter((item) => item.kind === 'todo' && (showCompleted || !item.done)).length,
@@ -114,11 +181,24 @@ export const TodosWidget = memo(function TodosWidget({
 
   const limit =
     mode === 'desktop'
-      ? Math.max(configuredMax, 6)
+      ? Math.max(configuredMax, 8)
       : size === 'full'
-        ? configuredMax
-        : Math.min(configuredMax, 5);
+        ? Math.max(configuredMax, 8)
+        : Math.min(configuredMax, 6);
   const shown = filteredItems.slice(0, limit);
+
+  const selectedItem = useMemo(() => {
+    if (selectedId) {
+      const found = shown.find((it) => it.id === selectedId);
+      if (found) return found;
+    }
+    return shown[0] ?? null;
+  }, [selectedId, shown]);
+
+  useEffect(() => {
+    setDetailDraft(selectedItem?.detail ?? '');
+    setSubtaskDraft('');
+  }, [selectedItem?.id, selectedItem?.detail]);
 
   const persistNext = useCallback(
     async (next: StoredNoteItem[]) => {
@@ -166,9 +246,11 @@ export const TodosWidget = memo(function TodosWidget({
       containerRef: listRef,
       acquireDragLock,
       axis: 'vertical',
-      disabled: editingNoteId !== null,
       onDrop: (fromId, toId, placement) => {
         void handleReorderItems(fromId, toId, placement);
+      },
+      onClickItem: (id) => {
+        setSelectedId(id);
       },
       onDragMove:
         mode === 'dashboard'
@@ -195,6 +277,79 @@ export const TodosWidget = memo(function TodosWidget({
     }
   };
 
+  const handleCyclePriority = async (id: string) => {
+    const now = Date.now();
+    const next = items.map((item) =>
+      item.id === id ? { ...item, priority: NEXT_PRIORITY[item.priority], updatedAt: now } : item,
+    );
+    await persistNext(next);
+  };
+
+  const handleCommitDetail = async (id: string) => {
+    const current = items.find((it) => it.id === id);
+    if (!current || (current.detail ?? '') === detailDraft) return;
+    const now = Date.now();
+    const trimmed = detailDraft.trim();
+    const next = items.map((it) => {
+      if (it.id !== id) return it;
+      if (!trimmed) {
+        const rest = { ...it };
+        delete rest.detail;
+        return { ...rest, updatedAt: now };
+      }
+      return { ...it, detail: detailDraft.slice(0, 8000), updatedAt: now };
+    });
+    await persistNext(next);
+  };
+
+  const handleAddSubtask = async (e: FormEvent, itemId: string) => {
+    e.preventDefault();
+    const text = subtaskDraft.trim().slice(0, 240);
+    if (!text) return;
+    const now = Date.now();
+    const subId = `sub_${now.toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const next = items.map((it) =>
+      it.id === itemId
+        ? {
+            ...it,
+            subtasks: [...(it.subtasks ?? []), { id: subId, text, done: false }].slice(0, 30),
+            updatedAt: now,
+          }
+        : it,
+    );
+    setSubtaskDraft('');
+    await persistNext(next);
+  };
+
+  const handleToggleSubtask = async (itemId: string, subId: string) => {
+    const now = Date.now();
+    const next = items.map((it) =>
+      it.id === itemId
+        ? {
+            ...it,
+            subtasks: it.subtasks?.map((s) => (s.id === subId ? { ...s, done: !s.done } : s)),
+            updatedAt: now,
+          }
+        : it,
+    );
+    await persistNext(next);
+  };
+
+  const handleRemoveSubtask = async (itemId: string, subId: string) => {
+    const now = Date.now();
+    const next = items.map((it) => {
+      if (it.id !== itemId) return it;
+      const remaining = (it.subtasks ?? []).filter((s) => s.id !== subId);
+      if (remaining.length === 0) {
+        const rest = { ...it };
+        delete rest.subtasks;
+        return { ...rest, updatedAt: now };
+      }
+      return { ...it, subtasks: remaining, updatedAt: now };
+    });
+    await persistNext(next);
+  };
+
   const commitQuickAdd = async () => {
     const content = draft.trim();
     if (!content) return;
@@ -215,6 +370,7 @@ export const TodosWidget = memo(function TodosWidget({
     else next.splice(firstUnpinned, 0, created);
 
     setDraft('');
+    setSelectedId(created.id);
     if (await persistNext(next.slice(0, 200))) {
       notify(addKind === 'note' ? '已保存 1 张便签' : '已新增 1 条待办', 'success');
     }
@@ -227,363 +383,408 @@ export const TodosWidget = memo(function TodosWidget({
 
   const handleNoteDraftKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
-    // 便签模式：回车直接换行，Ctrl/Cmd + Enter 保存
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       void commitQuickAdd();
     }
   };
 
-  const beginEditNote = (item: StoredNoteItem) => {
-    setEditingNoteId(item.id);
-    setEditingDraft(item.content);
-  };
-
-  const commitEditNote = async (id: string) => {
-    const trimmed = editingDraft.trim();
-    if (!trimmed) {
-      setEditingNoteId(null);
-      return;
-    }
-    const now = Date.now();
-    const next = items.map((item) =>
-      item.id === id ? { ...item, content: trimmed.slice(0, 8000), updatedAt: now } : item,
-    );
-    setEditingNoteId(null);
-    if (await persistNext(next)) {
-      notify('已更新便签内容', 'success');
-    }
-  };
-
-  const handleEditNoteKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>, id: string) => {
-    if (e.nativeEvent.isComposing) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      setEditingNoteId(null);
-      return;
-    }
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      void commitEditNote(id);
-    }
-  };
-
   const emptyText =
     activeFilter === 'note'
-      ? '暂无便签，切到「便签」即可多行输入保存'
+      ? '暂无便签，切到「便签」即可录入'
       : activeFilter === 'todo'
         ? '暂无未完成待办'
         : '暂无待办与便签';
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2">
-      {displayMode === 'all' ? (
-        <div className="flex items-center gap-1">
-          {(
-            [
-              { id: 'all', label: `全部 ${todoCount + noteCount}` },
-              { id: 'todo', label: `待办 ${todoCount}` },
-              { id: 'note', label: `便签 ${noteCount}` },
-            ] as const
-          ).map((tab) => {
-            const active = quickFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setQuickFilter(tab.id)}
-                className="fluent-pill cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-medium"
-                style={
-                  active
-                    ? { background: 'var(--accent-soft)', color: 'var(--accent)' }
-                    : { background: 'var(--surface-subtle)', color: 'var(--text-secondary)' }
-                }
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
+  const selectedSubtasks = selectedItem?.subtasks ?? [];
+  const doneSubCount = selectedSubtasks.filter((s) => s.done).length;
+  const subPct =
+    selectedSubtasks.length > 0 ? Math.round((doneSubCount / selectedSubtasks.length) * 100) : 0;
 
-      {addKind === 'note' ? (
-        <form
-          onSubmit={handleQuickAdd}
-          className="flex flex-col gap-1.5 rounded-xl p-2"
-          style={{
-            background: 'rgba(245, 158, 11, 0.09)',
-            border: '1px solid rgba(245, 158, 11, 0.34)',
-          }}
-        >
-          <textarea
-            rows={3}
-            aria-label="快速添加多行便签"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={handleNoteDraftKeyDown}
-            placeholder="写一张便签…（回车直接换行，Ctrl+Enter 保存）"
-            className="desk-scroll min-h-[68px] max-h-36 w-full resize-none bg-transparent text-[11.5px] leading-relaxed focus:outline-none"
-            style={{ color: 'var(--text-primary)' }}
-          />
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1.5">
+  return (
+    <div ref={rootRef} className="flex min-h-0 flex-1 gap-2">
+      {/* 左/主栏：统一风格筛选条 + 添加任务 + 极简扁平列表 */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5">
+        {displayMode === 'all' ? (
+          <div className="flex shrink-0 items-center justify-between gap-1">
+            <div className="flex items-center gap-0.5">
+              {(
+                [
+                  { id: 'all', label: '全部', count: todoCount + noteCount },
+                  { id: 'todo', label: '待办', count: todoCount },
+                  { id: 'note', label: '便签', count: noteCount },
+                ] as const
+              ).map((tab) => {
+                const active = quickFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setQuickFilter(tab.id)}
+                    className={`fluent-pill inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium ${
+                      active ? 'todo-nav-active' : ''
+                    }`}
+                    style={!active ? { color: 'var(--text-secondary)' } : undefined}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className="text-[9.5px] tabular-nums"
+                      style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {addKind === 'note' ? (
+          <form
+            onSubmit={handleQuickAdd}
+            className="flex shrink-0 flex-col gap-1 rounded-lg p-1.5"
+            style={{
+              background: 'var(--warning-soft)',
+              border: '1px solid var(--warning-ring)',
+            }}
+          >
+            <textarea
+              rows={2}
+              aria-label="快速添加多行便签"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={handleNoteDraftKeyDown}
+              placeholder="写一张便签…（Ctrl+Enter 保存）"
+              className="desk-scroll max-h-24 w-full resize-none bg-transparent text-[11px] leading-relaxed focus:outline-none"
+              style={{ color: 'var(--text-primary)' }}
+            />
+            <div className="flex items-center justify-between gap-1">
               <button
                 type="button"
                 onClick={() => setAddKind('todo')}
-                title="点击切换为新建待办"
-                className="fluent-pill shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-medium"
-                style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}
+                className="fluent-pill inline-flex cursor-pointer items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                style={{ background: 'var(--surface-subtle)', color: 'var(--text-secondary)' }}
               >
-                便签 ⇄
+                <CheckSquare className="h-2.5 w-2.5" />
+                切回待办
               </button>
-              <span className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                回车换行 · Ctrl+Enter 保存
-              </span>
+              <button
+                type="submit"
+                disabled={!draft.trim()}
+                className="fluent-pill inline-flex cursor-pointer items-center gap-0.5 rounded px-2 py-0.5 text-[10px] font-medium disabled:cursor-default disabled:opacity-40"
+                style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
+              >
+                <Plus className="h-2.5 w-2.5" />
+                保存
+              </button>
             </div>
-            <button
-              type="submit"
-              disabled={!draft.trim()}
-              className="fluent-pill inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-lg px-2 py-0.5 text-[10.5px] font-medium text-white disabled:cursor-default disabled:opacity-40"
-              style={{ background: '#d97706' }}
-            >
-              <Plus className="h-3 w-3" />
-              保存
-            </button>
-          </div>
-        </form>
-      ) : (
-        <form onSubmit={handleQuickAdd} className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setAddKind('note')}
-            title="当前新增待办（点击切换为多行便签）"
-            className="fluent-pill shrink-0 cursor-pointer rounded-lg px-1.5 py-1 text-[10px] font-medium"
-            style={{ background: 'var(--surface-subtle)', color: 'var(--text-secondary)' }}
-          >
-            待办
-          </button>
-          <input
-            type="text"
-            aria-label="快速添加待办"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="快速添加待办，回车即存…"
-            className="min-w-0 flex-1 rounded-lg px-2 py-1 text-[11px] focus:outline-none"
+          </form>
+        ) : (
+          <form
+            onSubmit={handleQuickAdd}
+            className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1"
             style={{
               background: 'var(--surface-input)',
               border: '1px solid var(--border-card)',
-              color: 'var(--text-primary)',
             }}
-          />
-          <button
-            type="submit"
-            aria-label="添加待办"
-            disabled={!draft.trim()}
-            className="fluent-pill flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-white disabled:cursor-default disabled:opacity-40"
-            style={{ background: 'var(--accent)' }}
           >
-            <Plus className="h-3 w-3" />
-          </button>
-        </form>
-      )}
+            <Plus
+              className="h-3 w-3 shrink-0"
+              style={{ color: draft.trim() ? 'var(--accent)' : 'var(--text-muted)' }}
+            />
+            <input
+              type="text"
+              aria-label="快速添加待办"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="添加任务，回车即存…"
+              className="min-w-0 flex-1 bg-transparent text-[11px] focus:outline-none"
+              style={{ color: 'var(--text-primary)' }}
+            />
+            <button
+              type="button"
+              onClick={() => setAddKind('note')}
+              title="切换为便签录入"
+              className="fluent-icon-btn shrink-0 cursor-pointer rounded px-1 py-0.5 text-[10px]"
+            >
+              便签
+            </button>
+            {draft.trim() ? (
+              <button
+                type="submit"
+                className="fluent-pill shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-medium"
+                style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
+              >
+                添加
+              </button>
+            ) : null}
+          </form>
+        )}
 
-      {shown.length === 0 ? (
-        <div
-          className="flex flex-1 items-center justify-center rounded-lg py-3 text-[11px]"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          {emptyText}
-        </div>
-      ) : (
-        <ul ref={listRef} className="space-y-1.5">
-          {shown.map((item) => {
-            const isBeingDragged = draggingId === item.id;
-            const isSortHover = hoverTargetId === item.id && draggingId !== item.id;
-            const dropLineShadow = isSortHover
-              ? hoverPlacement === 'before'
-                ? 'inset 0 3px 0 0 var(--accent)'
-                : 'inset 0 -3px 0 0 var(--accent)'
-              : undefined;
+        {shown.length === 0 ? (
+          <div
+            className="flex flex-1 items-center justify-center rounded-lg py-3 text-[11px]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {emptyText}
+          </div>
+        ) : (
+          <ul ref={listRef} className="space-y-0.5">
+            {shown.map((item) => {
+              const isBeingDragged = draggingId === item.id;
+              const isSortHover = hoverTargetId === item.id && draggingId !== item.id;
+              const isSelected = isWideSplit && selectedItem?.id === item.id;
+              const subs = item.subtasks ?? [];
+              const subsDone = subs.filter((s) => s.done).length;
+              const firstLine = item.content.split('\n')[0] ?? item.content;
+              const dropLineShadow = isSortHover
+                ? hoverPlacement === 'before'
+                  ? 'inset 0 2px 0 0 var(--accent)'
+                  : 'inset 0 -2px 0 0 var(--accent)'
+                : undefined;
 
-            if (item.kind === 'note') {
-              const isEditingThis = editingNoteId === item.id;
               return (
                 <li
                   key={item.id}
                   data-sort-id={item.id}
-                  className={`flex min-h-[86px] flex-col overflow-hidden rounded-xl transition-all duration-150 ${
-                    isBeingDragged ? 'scale-[0.98] opacity-35' : ''
-                  }`}
+                  onPointerDown={startSortPointer(item.id)}
+                  title={
+                    mode === 'dashboard'
+                      ? '轻点查看详情 · 按住上下拖动排序或拖到其他卡片投递'
+                      : '按住上下拖动排序'
+                  }
+                  className={`group/row relative flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 transition-colors duration-150 select-none ${
+                    isSelected ? 'todo-row-selected' : 'hover:bg-[var(--surface-subtle)]'
+                  } ${isBeingDragged ? 'scale-[0.98] opacity-35' : ''}`}
                   style={{
-                    background: 'rgba(245, 158, 11, 0.09)',
-                    border: isSortHover
-                      ? '1px solid var(--accent)'
-                      : '1px solid rgba(245, 158, 11, 0.3)',
+                    borderBottom: '1px solid var(--border-divider)',
                     boxShadow: dropLineShadow,
                   }}
                 >
-                  <div
-                    onPointerDown={!isEditingThis ? startSortPointer(item.id) : undefined}
-                    title={
-                      mode === 'dashboard'
-                        ? '按住顶栏上下拖动排序，拖到其他应用卡片可投递'
-                        : '按住顶栏上下拖动排序'
-                    }
-                    className={`flex items-center justify-between gap-1.5 px-2 py-1 select-none ${
-                      !isEditingThis ? 'cursor-grab active:cursor-grabbing' : ''
-                    }`}
-                    style={{
-                      background: 'rgba(245, 158, 11, 0.13)',
-                      borderBottom: '1px solid rgba(245, 158, 11, 0.16)',
-                    }}
-                  >
-                    <div className="flex items-center gap-1">
-                      {!isEditingThis ? (
-                        <GripVertical
-                          className="h-3 w-3 opacity-60"
-                          style={{ color: 'var(--warning)' }}
-                        />
-                      ) : null}
-                      <StickyNote
-                        className="h-3 w-3 shrink-0"
-                        style={{ color: 'var(--warning)' }}
-                      />
-                      <span
-                        className="text-[10px] font-semibold"
-                        style={{ color: 'var(--warning)' }}
-                      >
-                        便签
-                      </span>
-                    </div>
-                    {item.pinned ? (
-                      <Pin className="h-3 w-3 shrink-0" style={{ color: 'var(--accent)' }} />
-                    ) : null}
-                  </div>
+                  {isSelected ? (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1 bottom-1 left-0 w-[2.5px] rounded-full"
+                      style={{ background: 'var(--accent)' }}
+                    />
+                  ) : null}
 
-                  <div className="flex flex-1 flex-col p-2">
-                    {isEditingThis ? (
-                      <div className="space-y-1.5">
-                        <textarea
-                          autoFocus
-                          rows={4}
-                          aria-label="编辑便签"
-                          value={editingDraft}
-                          onChange={(e) => setEditingDraft(e.target.value)}
-                          onKeyDown={(e) => handleEditNoteKeyDown(e, item.id)}
-                          className="desk-scroll min-h-[76px] w-full resize-none rounded-lg p-1.5 text-[11.5px] leading-relaxed focus:outline-none"
-                          style={{
-                            background: 'var(--surface-input)',
-                            border: '1px solid rgba(245, 158, 11, 0.5)',
-                            color: 'var(--text-primary)',
-                          }}
-                        />
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                            回车换行 · Ctrl+Enter 保存
-                          </span>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setEditingNoteId(null)}
-                              className="fluent-pill cursor-pointer rounded-md px-1.5 py-0.5 text-[10px]"
-                              style={{
-                                background: 'var(--surface-subtle)',
-                                color: 'var(--text-secondary)',
-                              }}
-                            >
-                              取消
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void commitEditNote(item.id)}
-                              className="fluent-pill cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-medium text-white"
-                              style={{ background: '#d97706' }}
-                            >
-                              保存
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div
-                        onClick={() => beginEditNote(item)}
-                        title="点击即可直接多行编辑（回车换行）"
-                        className="line-clamp-5 flex-1 cursor-text text-[11.5px] leading-relaxed break-words whitespace-pre-wrap"
-                      >
-                        {item.content}
-                      </div>
-                    )}
-                  </div>
+                  <GripVertical
+                    className="-ml-1 hidden h-3 w-3 shrink-0 opacity-45 group-hover/row:inline-block"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+
+                  {item.kind === 'todo' ? (
+                    <button
+                      type="button"
+                      aria-label={item.done ? '取消完成' : '完成待办'}
+                      aria-pressed={item.done}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleToggleDone(item.id);
+                      }}
+                      className="flex h-3.5 w-3.5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border-[1.5px] transition-all hover:scale-105"
+                      style={
+                        item.done
+                          ? {
+                              background: 'var(--accent)',
+                              borderColor: 'var(--accent)',
+                              color: 'var(--on-accent)',
+                            }
+                          : {
+                              background: 'transparent',
+                              borderColor: PRIORITY_BORDER[item.priority],
+                            }
+                      }
+                    >
+                      {item.done ? <Check className="h-2.5 w-2.5 stroke-[3]" /> : null}
+                    </button>
+                  ) : (
+                    <span
+                      className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px]"
+                      style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}
+                    >
+                      <StickyNote className="h-2.5 w-2.5" />
+                    </span>
+                  )}
+
+                  <span
+                    className={`min-w-0 flex-1 truncate text-[11.5px] leading-snug ${
+                      item.kind === 'todo' && item.done ? 'line-through opacity-50' : ''
+                    } ${isSelected ? 'font-medium' : ''}`}
+                  >
+                    {firstLine}
+                  </span>
+
+                  {item.detail?.trim() ? (
+                    <FileText
+                      className="h-2.5 w-2.5 shrink-0 opacity-45"
+                      style={{ color: 'var(--text-muted)' }}
+                    />
+                  ) : null}
+
+                  {subs.length > 0 ? (
+                    <span
+                      className="shrink-0 rounded px-1 py-px text-[9px] tabular-nums"
+                      style={{
+                        background:
+                          subsDone === subs.length
+                            ? 'var(--accent-soft)'
+                            : 'var(--surface-subtle-hover)',
+                        color: subsDone === subs.length ? 'var(--accent)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {subsDone}/{subs.length}
+                    </span>
+                  ) : null}
+
+                  {item.pinned ? (
+                    <Pin className="h-2.5 w-2.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                  ) : null}
+
+                  <span
+                    className="shrink-0 text-[10px] tabular-nums"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {formatShortTime(item.updatedAt || item.createdAt)}
+                  </span>
                 </li>
               );
-            }
+            })}
+          </ul>
+        )}
+      </div>
 
-            return (
-              <li
-                key={item.id}
-                data-sort-id={item.id}
-                onPointerDown={startSortPointer(item.id)}
-                title={
-                  mode === 'dashboard'
-                    ? '按住上下拖动排序，拖到其他应用卡片可投递'
-                    : '按住上下拖动排序'
-                }
-                className={`flex cursor-grab items-start gap-1.5 rounded-lg px-1.5 py-1 transition-all duration-150 select-none hover:bg-black/[0.03] active:cursor-grabbing dark:hover:bg-white/[0.05] ${
-                  isBeingDragged ? 'scale-[0.98] opacity-35' : ''
-                }`}
-                style={
-                  isSortHover
-                    ? {
-                        boxShadow: dropLineShadow,
-                        background: 'var(--accent-soft)',
-                      }
-                    : undefined
-                }
+      {/* 宽卡片右栏：与完整待办一致的详情与检查项预览/直改区 */}
+      {isWideSplit && selectedItem ? (
+        <div
+          className="flex min-h-0 w-[44%] min-w-[176px] shrink-0 flex-col gap-1.5 pl-2.5"
+          style={{ borderLeft: '1px solid var(--border-divider)' }}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-1">
+            <span
+              className="truncate text-[11.5px] font-semibold"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {selectedItem.content.split('\n')[0]}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCyclePriority(selectedItem.id)}
+              title="切换优先级"
+              className="fluent-icon-btn shrink-0 cursor-pointer rounded p-0.5"
+              style={{ color: PRIORITY_BORDER[selectedItem.priority] }}
+            >
+              <Flag className="h-3 w-3" />
+            </button>
+          </div>
+
+          <textarea
+            rows={2}
+            value={detailDraft}
+            onChange={(e) => setDetailDraft(e.target.value)}
+            onBlur={() => void handleCommitDetail(selectedItem.id)}
+            placeholder="添加补充说明…"
+            className="desk-scroll w-full shrink-0 resize-none bg-transparent text-[11px] leading-relaxed focus:outline-none"
+            style={{ color: 'var(--text-secondary)' }}
+          />
+
+          <div
+            className="flex min-h-0 flex-1 flex-col gap-1 pt-1.5"
+            style={{ borderTop: '1px solid var(--border-divider)' }}
+          >
+            <div className="flex shrink-0 items-center justify-between gap-1">
+              <span
+                className="text-[10px] font-semibold"
+                style={{ color: 'var(--text-secondary)' }}
               >
-                <button
-                  type="button"
-                  aria-label={item.done ? '取消完成' : '完成待办'}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => void handleToggleDone(item.id)}
-                  className="mt-0.5 shrink-0 cursor-pointer transition-transform hover:scale-110"
-                  style={{
-                    color:
-                      item.priority === 'urgent'
-                        ? 'var(--danger)'
-                        : item.priority === 'high'
-                          ? 'var(--warning)'
-                          : 'var(--text-muted)',
-                  }}
-                >
-                  {item.done ? (
-                    <CheckCircle2 className="h-3.5 w-3.5" style={{ color: 'var(--success)' }} />
-                  ) : (
-                    <Circle className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                <span
-                  className={`line-clamp-1 min-w-0 flex-1 text-[11.5px] leading-snug ${
-                    item.done ? 'line-through opacity-55' : ''
-                  }`}
-                >
-                  {item.content}
-                </span>
-                {item.pinned ? (
-                  <Pin
-                    className="mt-0.5 h-3 w-3 shrink-0 opacity-75"
-                    style={{ color: 'var(--accent)' }}
-                  />
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                检查项
+              </span>
+              {selectedSubtasks.length > 0 ? (
+                <div className="flex items-center gap-1">
+                  <div
+                    className="h-1 w-8 overflow-hidden rounded-full"
+                    style={{ background: 'var(--surface-subtle-hover)' }}
+                  >
+                    <div
+                      className="h-full rounded-full"
+                      style={{ width: `${subPct}%`, background: 'var(--accent)' }}
+                    />
+                  </div>
+                  <span
+                    className="text-[9.5px] tabular-nums"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {doneSubCount}/{selectedSubtasks.length}
+                  </span>
+                </div>
+              ) : null}
+            </div>
 
-      {filteredItems.length > shown.length ? (
-        <p className="text-right text-[10px]" style={{ color: 'var(--text-muted)' }}>
-          还有 {filteredItems.length - shown.length} 条记录
-        </p>
+            {selectedSubtasks.length > 0 ? (
+              <ul className="space-y-0.5">
+                {selectedSubtasks.map((sub) => (
+                  <li
+                    key={sub.id}
+                    className="group/sub flex items-center gap-1.5 rounded px-0.5 py-0.5 hover:bg-[var(--surface-subtle)]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleSubtask(selectedItem.id, sub.id)}
+                      className="flex h-3 w-3 shrink-0 cursor-pointer items-center justify-center rounded-[3px] border-[1.5px]"
+                      style={
+                        sub.done
+                          ? {
+                              background: 'var(--accent)',
+                              borderColor: 'var(--accent)',
+                              color: 'var(--on-accent)',
+                            }
+                          : {
+                              background: 'transparent',
+                              borderColor: 'color-mix(in srgb, var(--text-muted) 65%, transparent)',
+                            }
+                      }
+                    >
+                      {sub.done ? <Check className="h-2 w-2 stroke-[3]" /> : null}
+                    </button>
+                    <span
+                      className={`min-w-0 flex-1 truncate text-[10.5px] ${
+                        sub.done ? 'line-through opacity-50' : ''
+                      }`}
+                    >
+                      {sub.text}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveSubtask(selectedItem.id, sub.id)}
+                      aria-label="删除检查项"
+                      className="fluent-icon-btn shrink-0 cursor-pointer rounded p-0.5 opacity-0 group-hover/sub:opacity-100 hover:!text-[var(--danger)]"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            <form
+              onSubmit={(e) => void handleAddSubtask(e, selectedItem.id)}
+              className="flex shrink-0 items-center gap-1 pt-0.5"
+            >
+              <Plus className="h-3 w-3 shrink-0" style={{ color: 'var(--accent)' }} />
+              <input
+                type="text"
+                value={subtaskDraft}
+                onChange={(e) => setSubtaskDraft(e.target.value)}
+                placeholder="添加检查项…"
+                className="min-w-0 flex-1 bg-transparent text-[10.5px] focus:outline-none"
+                style={{ color: 'var(--text-primary)' }}
+              />
+            </form>
+          </div>
+        </div>
       ) : null}
 
       {draggingItem && ghostPos
