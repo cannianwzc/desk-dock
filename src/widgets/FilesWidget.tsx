@@ -16,37 +16,64 @@ interface StoredShelfItem {
   isDir: boolean;
 }
 
+interface StoredShelfGroup {
+  id: string;
+  name: string;
+}
+
 interface StoredShelfData {
   version: 1;
   activeGroupId: string;
+  groups?: StoredShelfGroup[];
   items: StoredShelfItem[];
 }
 
 const SHELF_MODULE_ID = 'file-shelf';
-const EMPTY_SHELF: StoredShelfData = { version: 1, activeGroupId: 'inbox', items: [] };
+const EMPTY_SHELF: StoredShelfData = { version: 1, activeGroupId: 'inbox', groups: [], items: [] };
 
 export const FilesWidget = memo(function FilesWidget({
   mode,
   size,
+  instanceConfig,
   acquireDragLock,
   notify,
 }: WidgetComponentProps) {
-  const { values } = useWidgetSettings('files');
-  const scope = values.scope === 'all' ? 'all' : 'activeGroup';
+  const { values } = useWidgetSettings('files', instanceConfig);
+  const rawGroupId =
+    typeof values.groupId === 'string' && values.groupId
+      ? values.groupId
+      : values.scope === 'all'
+        ? '__all__'
+        : '__active__';
   const configuredMax = typeof values.maxItems === 'number' ? values.maxItems : 6;
   const configuredCols = values.columns === '2' ? 2 : 3;
 
   const [items, setItems] = useState<StoredShelfItem[]>([]);
+  const [groupLabel, setGroupLabel] = useState<string | null>(null);
   const [icons, setIcons] = useState<Record<string, string>>({});
 
   const reload = useCallback(async () => {
     const loaded = await storageBridge.loadModule<StoredShelfData>(SHELF_MODULE_ID, EMPTY_SHELF);
     if (loaded.status === 'loaded' || loaded.status === 'empty') {
       const all = Array.isArray(loaded.data?.items) ? loaded.data.items : [];
+      const groups = Array.isArray(loaded.data?.groups) ? loaded.data.groups : [];
       const activeGroup = loaded.data?.activeGroupId;
-      const inActive =
-        scope === 'activeGroup' && activeGroup ? all.filter((i) => i.groupId === activeGroup) : all;
-      const picked = (inActive.length > 0 ? inActive : all).slice(0, Math.max(configuredMax, 12));
+
+      let pickedSource: StoredShelfItem[];
+      if (rawGroupId === '__all__') {
+        pickedSource = all;
+        setGroupLabel(null);
+      } else if (rawGroupId === '__active__') {
+        const inActive = activeGroup ? all.filter((i) => i.groupId === activeGroup) : all;
+        pickedSource = inActive.length > 0 ? inActive : all;
+        setGroupLabel(null);
+      } else {
+        pickedSource = all.filter((i) => i.groupId === rawGroupId);
+        const matchedGroup = groups.find((g) => g.id === rawGroupId);
+        setGroupLabel(matchedGroup?.name ?? null);
+      }
+
+      const picked = pickedSource.slice(0, Math.max(configuredMax, 12));
       setItems(picked);
 
       if (picked.length > 0) {
@@ -56,7 +83,7 @@ export const FilesWidget = memo(function FilesWidget({
         }
       }
     }
-  }, [configuredMax, scope]);
+  }, [configuredMax, rawGroupId]);
 
   useEffect(() => {
     void reload();
@@ -97,7 +124,7 @@ export const FilesWidget = memo(function FilesWidget({
         className="flex flex-1 items-center justify-center rounded-lg py-3 text-[11px]"
         style={{ color: 'var(--text-muted)' }}
       >
-        拖入文件到收纳盒后将在此快捷展示
+        {groupLabel ? `分组「${groupLabel}」暂无文件` : '拖入文件到收纳盒后将在此快捷展示'}
       </div>
     );
   }

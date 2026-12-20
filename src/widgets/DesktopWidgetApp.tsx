@@ -11,6 +11,7 @@ import {
 import { dockBridge } from '@/bridge/dockBridge';
 import { widgetBridge } from '@/bridge/widgetBridge';
 import { ResizeHandles } from '@/components/ResizeHandles';
+import { usePalette } from '@/theme/usePalette';
 import type { DockTheme, ResizeDirection } from '@/types/dock';
 import type { ToastTone } from '@/types/module';
 import type { WidgetId, WidgetLayer } from '@/types/widget';
@@ -59,7 +60,8 @@ interface LocalToast {
 export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
   const { plugins: installedPlugins } = useInstalledPlugins();
   const def = resolveWidgetDefinition(widgetId, installedPlugins);
-  const [theme, setTheme] = useState<DockTheme>('light');
+  const [theme, setTheme] = useState<DockTheme>('dark');
+  const [paletteId, setPaletteId] = useState('wine');
   const [nativeBackdrop, setNativeBackdrop] = useState(false);
   const [layer, setLayer] = useState<WidgetLayer>('desktop');
   const [opacity, setOpacity] = useState(0.18);
@@ -87,9 +89,7 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
     };
   }, []);
 
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
+  usePalette(theme, paletteId, installedPlugins);
 
   useEffect(() => {
     let disposed = false;
@@ -102,6 +102,7 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
       dockBridge.onStateChanged((snap) => {
         if (!disposed) {
           setTheme(snap.theme);
+          setPaletteId(snap.paletteId);
           setNativeBackdrop(snap.nativeBackdrop);
         }
       }),
@@ -122,6 +123,7 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
       unlistenDock = uDock;
       unlistenWidgets = uWidgets;
       setTheme(dockSnap.theme);
+      setPaletteId(dockSnap.paletteId);
       setNativeBackdrop(dockSnap.nativeBackdrop);
       const self = states.find((s) => s.widgetId === widgetId);
       if (self) {
@@ -269,17 +271,15 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
   const isLight = theme === 'light';
   const bgAlpha = Math.max(0.04, Math.min(0.92, opacity));
 
+  const glass = (tone: 'card' | 'panel', alpha: number) =>
+    `color-mix(in srgb, var(--tone-${tone}) ${Math.round(alpha * 100)}%, transparent)`;
   const desktopTransparentVars = !isTopmost
     ? ({
-        '--surface-card': isLight
-          ? `rgba(255, 255, 255, ${Math.min(0.55, bgAlpha + 0.14).toFixed(2)})`
-          : `rgba(15, 23, 42, ${Math.min(0.52, bgAlpha + 0.14).toFixed(2)})`,
-        '--surface-card-hover': isLight
-          ? `rgba(255, 255, 255, ${Math.min(0.76, bgAlpha + 0.28).toFixed(2)})`
-          : `rgba(15, 23, 42, ${Math.min(0.68, bgAlpha + 0.28).toFixed(2)})`,
-        '--surface-subtle': isLight ? 'rgba(255, 255, 255, 0.2)' : 'rgba(15, 23, 42, 0.24)',
-        '--surface-subtle-hover': isLight ? 'rgba(255, 255, 255, 0.36)' : 'rgba(15, 23, 42, 0.4)',
-        '--surface-input': isLight ? 'rgba(255, 255, 255, 0.36)' : 'rgba(15, 23, 42, 0.38)',
+        '--surface-card': glass('card', Math.min(0.55, bgAlpha + 0.14)),
+        '--surface-card-hover': glass('card', Math.min(0.76, bgAlpha + 0.28)),
+        '--surface-subtle': glass('card', 0.24),
+        '--surface-subtle-hover': glass('card', 0.4),
+        '--surface-input': glass('card', 0.38),
         '--border-card': isLight ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.18)',
         '--border-divider': isLight ? 'rgba(255, 255, 255, 0.35)' : 'rgba(255, 255, 255, 0.14)',
         '--shadow-card': 'none',
@@ -288,19 +288,15 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
 
   const containerStyle: CSSProperties = isTopmost
     ? {
-        background: nativeBackdrop
+        backgroundColor: nativeBackdrop
           ? 'var(--surface-panel-native)'
-          : isLight
-            ? `rgba(246, 248, 251, ${Math.max(0.65, bgAlpha).toFixed(2)})`
-            : `rgba(24, 26, 32, ${Math.max(0.68, bgAlpha).toFixed(2)})`,
+          : glass('panel', Math.max(0.68, bgAlpha)),
         border: '1px solid var(--border-panel)',
         color: 'var(--text-primary)',
       }
     : {
         ...desktopTransparentVars,
-        background: isLight
-          ? `rgba(255, 255, 255, ${bgAlpha.toFixed(2)})`
-          : `rgba(15, 23, 42, ${bgAlpha.toFixed(2)})`,
+        backgroundColor: glass('panel', bgAlpha),
         border: isLight
           ? '1px solid rgba(255, 255, 255, 0.56)'
           : '1px solid rgba(255, 255, 255, 0.24)',
@@ -315,7 +311,7 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
 
   return (
     <div
-      className="group/widget relative flex h-full w-full flex-col overflow-hidden rounded-[12px]"
+      className={`group/widget relative flex h-full w-full flex-col overflow-hidden rounded-[12px] ${isTopmost ? 'dock-shell' : ''}`}
       style={containerStyle}
     >
       <header

@@ -30,10 +30,15 @@ const EMPTY_CLIP: StoredClipboardData = { version: 1, entries: [] };
 export const ClipboardWidget = memo(function ClipboardWidget({
   mode,
   size,
+  instanceConfig,
   acquireDragLock,
   notify,
 }: WidgetComponentProps) {
-  const { values } = useWidgetSettings('clipboard');
+  const { values } = useWidgetSettings('clipboard', instanceConfig);
+  const kindFilter =
+    values.kindFilter === 'text' || values.kindFilter === 'image' || values.kindFilter === 'pinned'
+      ? values.kindFilter
+      : 'all';
   const clickAction = values.clickAction === 'copy' ? 'copy' : 'paste';
   const showImages = values.showImages !== false;
   const configuredMax = typeof values.maxItems === 'number' ? values.maxItems : 5;
@@ -98,7 +103,13 @@ export const ClipboardWidget = memo(function ClipboardWidget({
   };
 
   const limit = size === 'half' && mode !== 'desktop' ? Math.min(configuredMax, 3) : configuredMax;
-  const visibleEntries = showImages ? entries : entries.filter((entry) => entry.kind !== 'image');
+  const visibleEntries = entries.filter((entry) => {
+    if (!showImages && entry.kind === 'image') return false;
+    if (kindFilter === 'text' && entry.kind === 'image') return false;
+    if (kindFilter === 'image' && entry.kind !== 'image') return false;
+    if (kindFilter === 'pinned' && !entry.pinned) return false;
+    return true;
+  });
   const shown = visibleEntries.slice(0, limit);
 
   if (shown.length === 0) {
@@ -165,7 +176,7 @@ export const ClipboardWidget = memo(function ClipboardWidget({
                   ? '点击复制到剪贴板'
                   : '点击直接粘贴到当前窗口'
             }
-            className="group flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 transition-colors select-none hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+            className="group flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 transition-colors select-none hover:bg-[var(--accent-soft)]"
             style={{ background: 'var(--surface-subtle)' }}
           >
             {isImage ? (

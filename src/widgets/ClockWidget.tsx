@@ -17,8 +17,9 @@ export const ClockWidget = memo(function ClockWidget({
   isVisible,
   size,
   mode,
+  instanceConfig,
 }: WidgetComponentProps) {
-  const { values } = useWidgetSettings('clock');
+  const { values } = useWidgetSettings('clock', instanceConfig);
   const is12h = values.hourFormat === '12h';
   const showSeconds = values.showSeconds !== false;
   const showDate = values.showDate !== false;

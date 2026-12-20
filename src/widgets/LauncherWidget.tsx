@@ -113,6 +113,7 @@ function renderIcon(item: StoredActionItem) {
 export const LauncherWidget = memo(function LauncherWidget({
   mode,
   size,
+  instanceConfig,
   notify,
 }: WidgetComponentProps) {
   const [items, setItems] = useState<StoredActionItem[]>(FALLBACK_ACTIONS);
@@ -164,7 +165,11 @@ export const LauncherWidget = memo(function LauncherWidget({
     }
   };
 
-  const { values } = useWidgetSettings('launcher');
+  const { values } = useWidgetSettings('launcher', instanceConfig);
+  const kindFilter =
+    values.kindFilter === 'app' || values.kindFilter === 'url' || values.kindFilter === 'system'
+      ? values.kindFilter
+      : 'all';
   const configuredMax = typeof values.maxItems === 'number' ? values.maxItems : 6;
   const configuredCols = values.columns === '2' ? 2 : values.columns === '4' ? 4 : 3;
 
@@ -173,7 +178,8 @@ export const LauncherWidget = memo(function LauncherWidget({
     size === 'half' && mode !== 'desktop' ? Math.min(configuredCols, 2) : configuredCols;
   const cols =
     effectiveCols === 4 ? 'grid-cols-4' : effectiveCols === 2 ? 'grid-cols-2' : 'grid-cols-3';
-  const shown = items.slice(0, limit);
+  const filtered = kindFilter === 'all' ? items : items.filter((it) => it.kind === kindFilter);
+  const shown = filtered.slice(0, limit);
 
   if (shown.length === 0) {
     return (
