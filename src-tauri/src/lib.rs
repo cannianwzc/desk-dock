@@ -126,6 +126,7 @@ pub fn run() {
             commands::dock::dock_set_pinned,
             commands::dock::dock_set_edge,
             commands::dock::dock_set_theme,
+            commands::dock::dock_set_palette,
             commands::dock::dock_set_enabled_modules,
             commands::dock::dock_set_drag_active,
             commands::dock::dock_begin_drag,

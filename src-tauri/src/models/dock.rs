@@ -12,8 +12,8 @@ pub enum DockEdge {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum DockTheme {
-    #[default]
     Light,
+    #[default]
     Dark,
 }
 
@@ -35,6 +35,7 @@ pub enum ResizeDirection {
 pub struct DockConfig {
     pub edge: DockEdge,
     pub theme: DockTheme,
+    pub palette_id: String,
     pub pinned: bool,
     pub anchor_ratio: f64,
     pub width_logical: u32,
@@ -55,7 +56,8 @@ impl Default for DockConfig {
     fn default() -> Self {
         Self {
             edge: DockEdge::Right,
-            theme: DockTheme::Light,
+            theme: DockTheme::Dark,
+            palette_id: "wine".to_string(),
             pinned: false,
             anchor_ratio: 0.5,
             width_logical: 340,
@@ -89,6 +91,7 @@ pub struct DockStateSnapshot {
     pub pinned: bool,
     pub edge: DockEdge,
     pub theme: DockTheme,
+    pub palette_id: String,
     pub native_backdrop: bool,
     pub has_light_bg: bool,
     pub has_dark_bg: bool,

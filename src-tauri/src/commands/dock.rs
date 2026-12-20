@@ -57,6 +57,18 @@ pub async fn dock_set_theme(
 }
 
 #[tauri::command]
+pub async fn dock_set_palette(
+    app: AppHandle,
+    controller: State<'_, DockController>,
+    palette_id: String,
+) -> AppResult<DockStateSnapshot> {
+    let controller = controller.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || controller.set_palette(&app, palette_id))
+        .await
+        .map_err(|e| AppError::TaskJoin(e.to_string()))?
+}
+
+#[tauri::command]
 pub async fn dock_set_enabled_modules(
     app: AppHandle,
     controller: State<'_, DockController>,

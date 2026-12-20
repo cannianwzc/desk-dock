@@ -298,6 +298,14 @@ impl DockController {
         Ok(snapshot)
     }
 
+    pub fn set_palette(&self, app: &AppHandle, id: String) -> AppResult<DockStateSnapshot> {
+        if !matches!(id.as_str(), "wine" | "blue") {
+            let plugin_id = id.strip_prefix("plugin:").unwrap_or_default();
+            crate::services::plugin_store::validate_plugin_id(plugin_id)?;
+        }
+        self.update_config(app, |cfg| cfg.palette_id = id, |_| {})
+    }
+
     pub fn set_enabled_modules(
         &self,
         app: &AppHandle,
@@ -979,6 +987,7 @@ impl DockController {
             pinned: inner.config.pinned,
             edge: inner.config.edge,
             theme: inner.config.theme,
+            palette_id: inner.config.palette_id.clone(),
             native_backdrop: inner.native_backdrop,
             has_light_bg: inner.has_light_bg,
             has_dark_bg: inner.has_dark_bg,

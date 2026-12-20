@@ -36,6 +36,8 @@ pub struct PluginManifest {
     pub permissions: Vec<String>,
     #[serde(default)]
     pub settings_schema: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub theme: Value,
 }
 
 fn default_icon_name() -> String {
@@ -69,6 +71,8 @@ pub struct StoreModuleSummary {
     pub permissions: Vec<String>,
     #[serde(default)]
     pub settings_schema: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub theme: Value,
     #[serde(default)]
     pub size_bytes: u64,
     #[serde(default)]

@@ -5,11 +5,12 @@ use crate::services::plugin_store::validate_plugin_id;
 pub const PLUGIN_WIDGET_PREFIX: &str = "plugin:";
 
 /// Allowlisted desktop micro-widget identifiers (1:1 with frontend `WidgetId`):
-/// 5 built-in widgets plus dynamically installed store plugins (`plugin:<slug>`).
+/// 6 built-in widgets plus dynamically installed store plugins (`plugin:<slug>`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum WidgetId {
     Clock,
     Todos,
+    Notes,
     Launcher,
     Clipboard,
     Files,
@@ -17,10 +18,11 @@ pub enum WidgetId {
 }
 
 impl WidgetId {
-    pub fn all_builtins() -> [Self; 5] {
+    pub fn all_builtins() -> [Self; 6] {
         [
             Self::Clock,
             Self::Todos,
+            Self::Notes,
             Self::Launcher,
             Self::Clipboard,
             Self::Files,
@@ -31,6 +33,7 @@ impl WidgetId {
         match self {
             Self::Clock => "clock".to_string(),
             Self::Todos => "todos".to_string(),
+            Self::Notes => "notes".to_string(),
             Self::Launcher => "launcher".to_string(),
             Self::Clipboard => "clipboard".to_string(),
             Self::Files => "files".to_string(),
@@ -49,6 +52,7 @@ impl WidgetId {
         match self {
             Self::Clock => "widget-clock".to_string(),
             Self::Todos => "widget-todos".to_string(),
+            Self::Notes => "widget-notes".to_string(),
             Self::Launcher => "widget-launcher".to_string(),
             Self::Clipboard => "widget-clipboard".to_string(),
             Self::Files => "widget-files".to_string(),
@@ -59,7 +63,8 @@ impl WidgetId {
     pub fn default_title(&self) -> String {
         match self {
             Self::Clock => "DeskDock · 时钟问候".to_string(),
-            Self::Todos => "DeskDock · 待办与便签".to_string(),
+            Self::Todos => "DeskDock · 待办清单".to_string(),
+            Self::Notes => "DeskDock · 随手便签".to_string(),
             Self::Launcher => "DeskDock · 快捷指令".to_string(),
             Self::Clipboard => "DeskDock · 最近剪贴板".to_string(),
             Self::Files => "DeskDock · 常用文件".to_string(),
@@ -72,8 +77,8 @@ impl WidgetId {
         match self {
             Self::Clock => (264, 148),
             Self::Todos => (304, 340),
+            Self::Notes | Self::Clipboard => (304, 320),
             Self::Launcher => (304, 276),
-            Self::Clipboard => (304, 320),
             Self::Files => (304, 296),
             Self::Plugin(_) => (320, 360),
         }
@@ -83,12 +88,13 @@ impl WidgetId {
         match self {
             Self::Clock => 0,
             Self::Todos => 1,
-            Self::Launcher => 2,
-            Self::Clipboard => 3,
-            Self::Files => 4,
+            Self::Notes => 2,
+            Self::Launcher => 3,
+            Self::Clipboard => 4,
+            Self::Files => 5,
             Self::Plugin(slug) => {
                 let sum: usize = slug.bytes().map(usize::from).sum();
-                5 + (sum % 5) as i32
+                6 + (sum % 5) as i32
             }
         }
     }
@@ -112,6 +118,7 @@ impl<'de> Deserialize<'de> for WidgetId {
         match raw.as_str() {
             "clock" => Ok(Self::Clock),
             "todos" => Ok(Self::Todos),
+            "notes" => Ok(Self::Notes),
             "launcher" => Ok(Self::Launcher),
             "clipboard" => Ok(Self::Clipboard),
             "files" => Ok(Self::Files),
