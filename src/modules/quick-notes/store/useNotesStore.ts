@@ -11,7 +11,14 @@ import {
   MAX_NOTE_LENGTH,
   QUICK_NOTES_MODULE_ID,
 } from '../constants';
-import type { NoteItem, NoteKind, NotePriority, NotesFilter, NotesStoreData } from '../types';
+import type {
+  NoteItem,
+  NoteKind,
+  NotePriority,
+  NotesFilter,
+  NotesStoreData,
+  NoteSubtask,
+} from '../types';
 
 export interface NotesFeedback {
   id: number;
@@ -28,11 +35,16 @@ interface NotesStoreState {
   hydrated: boolean;
 
   init: (force?: boolean) => Promise<void>;
-  addItem: (kind: NoteKind, rawContent: string, priority?: NotePriority) => Promise<boolean>;
+  addItem: (kind: NoteKind, rawContent: string, priority?: NotePriority) => Promise<string | null>;
   toggleDone: (id: string) => Promise<void>;
   togglePin: (id: string) => Promise<void>;
+  toggleKind: (id: string) => Promise<void>;
   cyclePriority: (id: string) => Promise<void>;
   updateContent: (id: string, rawContent: string) => Promise<boolean>;
+  updateDetail: (id: string, rawDetail: string) => Promise<void>;
+  addSubtask: (itemId: string, rawText: string) => Promise<boolean>;
+  toggleSubtask: (itemId: string, subtaskId: string) => Promise<void>;
+  removeSubtask: (itemId: string, subtaskId: string) => Promise<void>;
   copyContent: (item: NoteItem) => Promise<boolean>;
   removeItem: (id: string) => Promise<void>;
   reorderItems: (fromId: string, toId: string, placement?: DropPlacement) => Promise<void>;
@@ -57,6 +69,35 @@ function sanitizePriority(val: unknown): NotePriority {
     return val;
   }
   return 'normal';
+}
+
+function sanitizeSubtasks(raw: unknown): NoteSubtask[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const out: NoteSubtask[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.id !== 'string' ||
+      typeof entry.text !== 'string' ||
+      !entry.id ||
+      seen.has(entry.id)
+    ) {
+      continue;
+    }
+    const text = entry.text.trim();
+    if (!text) continue;
+    seen.add(entry.id);
+    out.push({
+      id: entry.id,
+      text: text.slice(0, 240),
+      done: Boolean(entry.done),
+    });
+    if (out.length >= 30) break;
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 function sanitizeNotesData(raw: unknown): NotesStoreData | null {
@@ -87,10 +128,17 @@ function sanitizeNotesData(raw: unknown): NotesStoreData | null {
       typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)
         ? entry.updatedAt
         : createdAt;
+    const detail =
+      typeof entry.detail === 'string' && entry.detail.trim().length > 0
+        ? entry.detail.slice(0, MAX_NOTE_LENGTH)
+        : undefined;
+    const subtasks = sanitizeSubtasks(entry.subtasks);
     items.push({
       id: entry.id,
       kind,
       content: content.slice(0, MAX_NOTE_LENGTH),
+      ...(detail !== undefined ? { detail } : {}),
+      ...(subtasks !== undefined ? { subtasks } : {}),
       done: kind === 'todo' ? Boolean(entry.done) : false,
       pinned: Boolean(entry.pinned),
       priority: sanitizePriority(entry.priority),
@@ -199,13 +247,13 @@ function createNotesStore() {
       addItem: async (kind, rawContent, priority = 'normal') => {
         const trimmed = rawContent.trim();
         if (!trimmed) {
-          return false;
+          return null;
         }
         if (trimmed.length > MAX_NOTE_LENGTH) {
           set({
             lastFeedback: makeFeedback(`单条内容不能超过 ${MAX_NOTE_LENGTH} 字`, 'warning'),
           });
-          return false;
+          return null;
         }
         const now = Date.now();
         const created: NoteItem = {
@@ -236,7 +284,7 @@ function createNotesStore() {
           };
         });
         await persistIfWritable(nextSnapshot);
-        return true;
+        return created.id;
       },
 
       toggleDone: async (id) => {
@@ -275,6 +323,32 @@ function createNotesStore() {
             copy.unshift(toggled);
           }
           nextSnapshot = copy;
+          return { items: nextSnapshot };
+        });
+        if (changed) {
+          await persistIfWritable(nextSnapshot);
+        }
+      },
+
+      toggleKind: async (id) => {
+        let nextSnapshot: NoteItem[] = [];
+        let changed = false;
+        const now = Date.now();
+        set((state) => {
+          if (!state.items.some((it) => it.id === id)) {
+            return state;
+          }
+          changed = true;
+          nextSnapshot = state.items.map((it) => {
+            if (it.id !== id) return it;
+            const nextKind: NoteKind = it.kind === 'todo' ? 'note' : 'todo';
+            return {
+              ...it,
+              kind: nextKind,
+              done: nextKind === 'note' ? false : it.done,
+              updatedAt: now,
+            };
+          });
           return { items: nextSnapshot };
         });
         if (changed) {
@@ -331,9 +405,129 @@ function createNotesStore() {
         return true;
       },
 
+      updateDetail: async (id, rawDetail) => {
+        const normalized = rawDetail.slice(0, MAX_NOTE_LENGTH);
+        const trimmed = normalized.trim();
+        let nextSnapshot: NoteItem[] = [];
+        let changed = false;
+        const now = Date.now();
+        set((state) => {
+          const existing = state.items.find((it) => it.id === id);
+          if (!existing || (existing.detail ?? '') === normalized) {
+            return state;
+          }
+          changed = true;
+          nextSnapshot = state.items.map((it) => {
+            if (it.id !== id) return it;
+            if (!trimmed) {
+              const rest = { ...it };
+              delete rest.detail;
+              return { ...rest, updatedAt: now };
+            }
+            return { ...it, detail: normalized, updatedAt: now };
+          });
+          return { items: nextSnapshot };
+        });
+        if (changed) {
+          await persistIfWritable(nextSnapshot);
+        }
+      },
+
+      addSubtask: async (itemId, rawText) => {
+        const text = rawText.trim().slice(0, 240);
+        if (!text) return false;
+        let nextSnapshot: NoteItem[] = [];
+        let changed = false;
+        const now = Date.now();
+        const subId = `sub_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        set((state) => {
+          const existing = state.items.find((it) => it.id === itemId);
+          if (!existing || (existing.subtasks?.length ?? 0) >= 30) {
+            return state;
+          }
+          changed = true;
+          nextSnapshot = state.items.map((it) =>
+            it.id === itemId
+              ? {
+                  ...it,
+                  subtasks: [...(it.subtasks ?? []), { id: subId, text, done: false }],
+                  updatedAt: now,
+                }
+              : it,
+          );
+          return { items: nextSnapshot };
+        });
+        if (changed) {
+          await persistIfWritable(nextSnapshot);
+        }
+        return changed;
+      },
+
+      toggleSubtask: async (itemId, subtaskId) => {
+        let nextSnapshot: NoteItem[] = [];
+        let changed = false;
+        const now = Date.now();
+        set((state) => {
+          const existing = state.items.find((it) => it.id === itemId);
+          if (!existing?.subtasks?.some((s) => s.id === subtaskId)) {
+            return state;
+          }
+          changed = true;
+          nextSnapshot = state.items.map((it) =>
+            it.id === itemId
+              ? {
+                  ...it,
+                  subtasks: it.subtasks?.map((s) =>
+                    s.id === subtaskId ? { ...s, done: !s.done } : s,
+                  ),
+                  updatedAt: now,
+                }
+              : it,
+          );
+          return { items: nextSnapshot };
+        });
+        if (changed) {
+          await persistIfWritable(nextSnapshot);
+        }
+      },
+
+      removeSubtask: async (itemId, subtaskId) => {
+        let nextSnapshot: NoteItem[] = [];
+        let changed = false;
+        const now = Date.now();
+        set((state) => {
+          const existing = state.items.find((it) => it.id === itemId);
+          if (!existing?.subtasks?.some((s) => s.id === subtaskId)) {
+            return state;
+          }
+          changed = true;
+          nextSnapshot = state.items.map((it) => {
+            if (it.id !== itemId) return it;
+            const remaining = (it.subtasks ?? []).filter((s) => s.id !== subtaskId);
+            if (remaining.length === 0) {
+              const rest = { ...it };
+              delete rest.subtasks;
+              return { ...rest, updatedAt: now };
+            }
+            return { ...it, subtasks: remaining, updatedAt: now };
+          });
+          return { items: nextSnapshot };
+        });
+        if (changed) {
+          await persistIfWritable(nextSnapshot);
+        }
+      },
+
       copyContent: async (item) => {
         try {
-          await systemBridge.writeClipboardText(item.content);
+          const parts = [item.content];
+          if (item.detail?.trim()) {
+            parts.push(item.detail.trim());
+          }
+          if (item.subtasks && item.subtasks.length > 0) {
+            parts.push(item.subtasks.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.text}`).join('\n'));
+          }
+          await systemBridge.writeClipboardText(parts.join('\n\n'));
           set({ lastFeedback: makeFeedback('已复制到系统剪贴板', 'success') });
           return true;
         } catch (err) {

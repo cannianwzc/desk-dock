@@ -15,7 +15,7 @@ export const quickNotesModule: DockModuleDefinition = {
   description: '轻量化今日待办与随手便签，回车即记、支持优先级置顶与一键复制',
   category: 'efficiency',
   icon: StickyNote,
-  accentGradient: 'linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)',
+  accentGradient: 'var(--icon-rose)',
   core: false,
   enabledByDefault: true,
   component: QuickNotesModuleLazy,

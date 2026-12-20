@@ -1,10 +1,11 @@
 import { CheckSquare, Flag, Plus, StickyNote } from 'lucide-react';
-import { type FormEvent, type KeyboardEvent, memo, useRef, useState } from 'react';
+import { type FormEvent, type KeyboardEvent, memo, useEffect, useRef, useState } from 'react';
 
 import type { NoteKind, NotePriority } from '../types';
 
 interface QuickComposerProps {
-  onSubmit: (kind: NoteKind, content: string, priority: NotePriority) => Promise<boolean>;
+  defaultKind?: NoteKind;
+  onSubmit: (kind: NoteKind, content: string, priority: NotePriority) => Promise<string | null>;
 }
 
 const NEXT_PRIORITY: Record<NotePriority, NotePriority> = {
@@ -19,11 +20,19 @@ const PRIORITY_META: Record<NotePriority, { label: string; color: string; bg: st
   urgent: { label: '紧急', color: 'var(--danger)', bg: 'var(--danger-soft)' },
 };
 
-export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComposerProps) {
-  const [kind, setKind] = useState<NoteKind>('todo');
+export const QuickComposer = memo(function QuickComposer({
+  defaultKind = 'todo',
+  onSubmit,
+}: QuickComposerProps) {
+  const [kind, setKind] = useState<NoteKind>(defaultKind);
   const [priority, setPriority] = useState<NotePriority>('normal');
   const [draft, setDraft] = useState('');
+  const [focused, setFocused] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    setKind(defaultKind);
+  }, [defaultKind]);
 
   const isNote = kind === 'note';
 
@@ -32,8 +41,8 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
     if (!trimmed) {
       return;
     }
-    const ok = await onSubmit(kind, trimmed, priority);
-    if (ok) {
+    const createdId = await onSubmit(kind, trimmed, priority);
+    if (createdId) {
       setDraft('');
       setPriority('normal');
       if (textareaRef.current) {
@@ -52,14 +61,12 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
       return;
     }
     if (isNote) {
-      // 便签模式：Enter 正常换行，Ctrl/Cmd + Enter 保存
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         void commit();
       }
       return;
     }
-    // 待办模式：Enter 快速添加，Shift + Enter 换行
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void commit();
@@ -68,7 +75,7 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
 
   const handleInputResize = (el: HTMLTextAreaElement) => {
     el.style.height = 'auto';
-    const maxHeight = isNote ? 180 : 88;
+    const maxHeight = isNote ? 140 : 72;
     el.style.height = `${Math.min(maxHeight, el.scrollHeight)}px`;
   };
 
@@ -78,110 +85,117 @@ export const QuickComposer = memo(function QuickComposer({ onSubmit }: QuickComp
   return (
     <form
       onSubmit={handleSubmit}
-      className="flex flex-col gap-1.5 rounded-xl p-2.5 transition-colors duration-150"
+      className="flex flex-col gap-1.5 rounded-xl px-2.5 py-2 transition-colors duration-150"
       style={{
-        background: isNote ? 'rgba(245, 158, 11, 0.08)' : 'var(--surface-input)',
-        border: isNote ? '1px solid rgba(245, 158, 11, 0.34)' : '1px solid var(--border-card)',
+        background: isNote ? 'var(--warning-soft)' : 'var(--surface-input)',
+        border: focused
+          ? '1px solid var(--accent-ring)'
+          : isNote
+            ? '1px solid var(--warning-ring)'
+            : '1px solid var(--border-card)',
       }}
     >
-      <textarea
-        ref={textareaRef}
-        rows={isNote ? 4 : 1}
-        aria-label={isNote ? '输入新便签内容' : '输入新待办事项'}
-        value={draft}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          handleInputResize(e.target);
-        }}
-        onKeyDown={handleKeyDown}
-        placeholder={
-          isNote
-            ? '写一张便签…（回车直接换行，Ctrl+Enter 保存）'
-            : '记一条待办…（回车添加，Shift+回车换行）'
-        }
-        className={`desk-scroll w-full resize-none bg-transparent text-xs leading-relaxed focus:outline-none ${
-          isNote ? 'max-h-44 min-h-[88px]' : 'max-h-22'
-        }`}
-        style={{ color: 'var(--text-primary)' }}
-      />
+      <div className="flex items-start gap-2">
+        <Plus
+          className="mt-0.5 h-3.5 w-3.5 shrink-0 transition-colors"
+          style={{
+            color: focused || hasContent ? 'var(--accent)' : 'var(--text-muted)',
+          }}
+        />
+        <textarea
+          ref={textareaRef}
+          rows={isNote ? 3 : 1}
+          aria-label={isNote ? '输入新便签内容' : '添加任务'}
+          value={draft}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            handleInputResize(e.target);
+          }}
+          onKeyDown={handleKeyDown}
+          placeholder={isNote ? '写一张便签…（Ctrl+Enter 保存）' : '添加任务…（回车即存）'}
+          className={`desk-scroll min-w-0 flex-1 resize-none bg-transparent text-xs leading-relaxed focus:outline-none ${
+            isNote ? 'max-h-36 min-h-[60px]' : 'max-h-18'
+          }`}
+          style={{ color: 'var(--text-primary)' }}
+        />
 
-      <div className="flex items-center justify-between gap-1.5">
-        <div className="flex items-center gap-1">
-          <div
-            className="flex items-center gap-0.5 rounded-lg p-0.5"
-            style={{ background: 'var(--surface-subtle)' }}
-          >
+        {!isNote ? (
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setKind('note')}
+              title="切换为便签模式"
+              className="fluent-icon-btn inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10.5px]"
+            >
+              <StickyNote className="h-3 w-3" />
+              <span className="hidden sm:inline">便签</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPriority((p) => NEXT_PRIORITY[p])}
+              title={`优先级：${priorityMeta.label}（点击切换）`}
+              className="fluent-pill inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium"
+              style={{
+                background: priorityMeta.bg,
+                color: priorityMeta.color,
+              }}
+            >
+              <Flag className="h-3 w-3" />
+              {priority !== 'normal' ? <span>{priorityMeta.label}</span> : null}
+            </button>
+            {hasContent ? (
+              <button
+                type="submit"
+                className="fluent-pill cursor-pointer rounded-md px-2 py-0.5 text-[10.5px] font-semibold"
+                style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
+              >
+                添加
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {isNote ? (
+        <div className="flex items-center justify-between gap-1.5 pt-0.5">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setKind('todo')}
               className="fluent-pill inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium"
-              style={
-                !isNote
-                  ? {
-                      background: 'var(--surface-card-hover)',
-                      color: 'var(--accent)',
-                      boxShadow: 'var(--shadow-card)',
-                    }
-                  : { color: 'var(--text-muted)' }
-              }
+              style={{ color: 'var(--text-secondary)', background: 'var(--surface-subtle)' }}
             >
               <CheckSquare className="h-3 w-3" />
-              待办
+              切回待办
             </button>
             <button
               type="button"
-              onClick={() => setKind('note')}
+              onClick={() => setPriority((p) => NEXT_PRIORITY[p])}
               className="fluent-pill inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium"
-              style={
-                isNote
-                  ? {
-                      background: 'var(--warning-soft)',
-                      color: 'var(--warning)',
-                      boxShadow: 'var(--shadow-card)',
-                    }
-                  : { color: 'var(--text-muted)' }
-              }
+              style={{ background: priorityMeta.bg, color: priorityMeta.color }}
             >
-              <StickyNote className="h-3 w-3" />
-              便签
+              <Flag className="h-3 w-3" />
+              <span>{priorityMeta.label}</span>
             </button>
           </div>
-
           <button
-            type="button"
-            onClick={() => setPriority((p) => NEXT_PRIORITY[p])}
-            title={`当前优先级：${priorityMeta.label}（点击切换 普通/重要/紧急）`}
-            className="fluent-pill inline-flex cursor-pointer items-center gap-1 rounded-lg px-1.5 py-0.5 text-[10.5px] font-medium"
+            type="submit"
+            disabled={!hasContent}
+            className={`fluent-pill inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold ${
+              hasContent ? 'cursor-pointer' : 'cursor-default opacity-45'
+            }`}
             style={{
-              background: priorityMeta.bg,
-              color: priorityMeta.color,
+              background: hasContent ? 'var(--accent)' : 'var(--surface-subtle)',
+              color: hasContent ? 'var(--on-accent)' : 'var(--text-muted)',
             }}
           >
-            <Flag className="h-3 w-3" />
-            <span>{priorityMeta.label}</span>
+            <Plus className="h-3 w-3" />
+            保存便签
           </button>
         </div>
-
-        <button
-          type="submit"
-          disabled={!hasContent}
-          title={isNote ? 'Ctrl+Enter 或点击保存便签' : '回车快速添加'}
-          className={`fluent-pill inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium ${
-            hasContent ? 'cursor-pointer text-white' : 'cursor-default opacity-45'
-          }`}
-          style={{
-            background: hasContent
-              ? isNote
-                ? '#d97706'
-                : 'var(--accent)'
-              : 'var(--surface-subtle)',
-            color: hasContent ? '#ffffff' : 'var(--text-muted)',
-          }}
-        >
-          <Plus className="h-3 w-3" />
-          {isNote ? '保存便签' : '添加'}
-        </button>
-      </div>
+      ) : null}
     </form>
   );
 });
