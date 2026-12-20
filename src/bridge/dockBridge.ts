@@ -14,7 +14,8 @@ const previewState: DockStateSnapshot = {
   expanded: true,
   pinned: false,
   edge: 'right',
-  theme: 'light',
+  theme: 'dark',
+  paletteId: 'wine',
   nativeBackdrop: false,
   hasLightBg: false,
   hasDarkBg: false,
@@ -78,6 +79,11 @@ export const dockBridge = {
       return commitPreview({ theme });
     }
     return invokeBridge<DockStateSnapshot>('dock_set_theme', { theme });
+  },
+
+  async setPalette(paletteId: string): Promise<DockStateSnapshot> {
+    if (!isTauriRuntime()) return commitPreview({ paletteId });
+    return invokeBridge<DockStateSnapshot>('dock_set_palette', { paletteId });
   },
 
   async setEnabledModules(enabledModules: string[]): Promise<DockStateSnapshot> {

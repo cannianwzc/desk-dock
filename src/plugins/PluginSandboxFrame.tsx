@@ -22,6 +22,17 @@ const THEME_VAR_KEYS = [
   '--border-divider',
   '--accent',
   '--accent-soft',
+  '--accent-hover',
+  '--accent-ring',
+  '--on-accent',
+  '--success',
+  '--danger',
+  '--danger-soft',
+  '--warning',
+  '--warning-soft',
+  '--surface-panel-solid',
+  '--surface-overlay',
+  '--border-card-hover',
 ] as const;
 
 function readThemeVars(targetEl?: HTMLElement | null): Record<string, string> {
@@ -101,10 +112,14 @@ export function PluginSandboxFrame({
 
   // 主题或桌面透明框样式变更时实时推送最新 CSS 变量
   useEffect(() => {
-    const id = window.requestAnimationFrame(() => {
+    const sync = () =>
       postToIframe({ type: 'host:theme', themeVars: readThemeVars(containerRef.current) });
-    });
-    return () => window.cancelAnimationFrame(id);
+    const id = window.requestAnimationFrame(sync);
+    window.addEventListener('deskdock:palette', sync);
+    return () => {
+      window.cancelAnimationFrame(id);
+      window.removeEventListener('deskdock:palette', sync);
+    };
   }, [postToIframe, styleRevision, theme]);
 
   // 插件设置变化（含跨窗口修改）时实时同步到运行中的沙箱页面

@@ -1,3 +1,4 @@
+import type { PluginTheme } from '@/theme/palettes';
 import type { SettingSectionSchema } from './settings';
 
 export const PLUGIN_TAB_PREFIX = 'plugin:';
@@ -26,6 +27,7 @@ export interface PluginManifest {
   accentGradient?: string;
   permissions: string[];
   settingsSchema?: SettingSectionSchema[];
+  theme?: PluginTheme;
 }
 
 export interface StoreModuleSummary extends PluginManifest {

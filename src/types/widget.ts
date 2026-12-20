@@ -3,9 +3,9 @@ import type { ComponentType } from 'react';
 
 import type { DockTheme } from './dock';
 import type { ToastTone } from './module';
-import type { SettingSectionSchema } from './settings';
+import type { SettingSectionSchema, SettingValuesMap } from './settings';
 
-export type BuiltinWidgetId = 'clock' | 'todos' | 'launcher' | 'clipboard' | 'files';
+export type BuiltinWidgetId = 'clock' | 'todos' | 'notes' | 'launcher' | 'clipboard' | 'files';
 
 export type PluginWidgetId = `plugin:${string}`;
 
@@ -53,6 +53,8 @@ export interface WidgetComponentProps {
   size: WidgetSize;
   theme?: DockTheme;
   styleRevision?: string;
+  /** 首页多实例独立配置覆盖（缺省时自动读取组件全局默认配置） */
+  instanceConfig?: SettingValuesMap;
   onOpenModule?: (moduleId: string) => void;
   onRequestFocus?: () => void;
   acquireDragLock?: () => () => void;

@@ -237,7 +237,7 @@ export function PluginSettingsView({
                 disabled={isBusy}
                 onClick={() => void handleUninstall()}
                 className="fluent-pill inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
-                style={{ background: '#ef4444' }}
+                style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
               >
                 <Trash2 className="h-3 w-3" />
                 确认彻底卸载
@@ -249,7 +249,7 @@ export function PluginSettingsView({
               disabled={isBusy}
               onClick={() => setConfirmUninstall(true)}
               className="fluent-pill inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
-              style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444' }}
+              style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
             >
               <Trash2 className="h-3 w-3" />
               卸载模块

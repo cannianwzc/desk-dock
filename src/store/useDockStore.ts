@@ -157,6 +157,7 @@ interface DockStoreState extends DockStateSnapshot {
   setExpanded: (expanded: boolean) => Promise<void>;
   togglePinned: () => Promise<void>;
   toggleTheme: () => Promise<void>;
+  setPalette: (id: string) => Promise<void>;
   setActiveModuleId: (id: string) => void;
   setShellOverlay: (overlay: ShellOverlay) => void;
   toggleShellOverlay: (overlay: Exclude<ShellOverlay, 'none'>) => void;
@@ -196,7 +197,8 @@ function createDockStore() {
     expanded: true,
     pinned: false,
     edge: 'right',
-    theme: 'light',
+    theme: 'dark',
+    paletteId: 'wine',
     nativeBackdrop: false,
     hasLightBg: false,
     hasDarkBg: false,
@@ -450,6 +452,14 @@ function createDockStore() {
         get().applySnapshot(next);
       } catch (err) {
         useToastStore.getState().notify(toBridgeError(err, '切换固定状态失败').message, 'error');
+      }
+    },
+
+    setPalette: async (id) => {
+      try {
+        get().applySnapshot(await dockBridge.setPalette(id));
+      } catch (err) {
+        useToastStore.getState().notify(toBridgeError(err, '切换配色失败').message, 'error');
       }
     },
 

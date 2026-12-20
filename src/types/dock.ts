@@ -9,6 +9,7 @@ export interface DockStateSnapshot {
   pinned: boolean;
   edge: DockEdge;
   theme: DockTheme;
+  paletteId: string;
   nativeBackdrop: boolean;
   hasLightBg: boolean;
   hasDarkBg: boolean;

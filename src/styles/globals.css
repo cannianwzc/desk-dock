@@ -2,72 +2,190 @@
 
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
-:root,
-[data-theme='light'] {
-  --surface-panel-native: rgba(255, 255, 255, 0.28);
-  --surface-panel-solid: rgba(246, 248, 251, 0.86);
-  --surface-card: rgba(255, 255, 255, 0.56);
-  --surface-card-hover: rgba(255, 255, 255, 0.86);
-  --surface-subtle: rgba(15, 23, 42, 0.055);
-  --surface-subtle-hover: rgba(15, 23, 42, 0.1);
-  --surface-input: rgba(255, 255, 255, 0.48);
-  --surface-overlay: rgba(248, 250, 252, 0.72);
-  --border-panel: rgba(255, 255, 255, 0.45);
-  --border-card: rgba(15, 23, 42, 0.06);
-  --border-card-hover: rgba(0, 103, 192, 0.3);
-  --border-divider: rgba(15, 23, 42, 0.065);
-  --text-primary: #141820;
-  --text-secondary: #475060;
-  --text-muted: #6c7688;
-  --accent: #0067c0;
-  --accent-hover: #0057a3;
-  --accent-soft: rgba(0, 103, 192, 0.11);
-  --accent-ring: rgba(0, 103, 192, 0.3);
-  --danger: #c42b1c;
-  --danger-soft: rgba(196, 43, 28, 0.1);
-  --warning: #9d5d00;
-  --warning-soft: rgba(245, 158, 11, 0.14);
-  --success: #0f7b0f;
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.65);
-  --shadow-card-hover: 0 6px 16px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
-  --peek-pill: rgba(24, 28, 35, 0.24);
-  --scroll-thumb: rgba(15, 23, 42, 0.18);
-  --scroll-thumb-hover: rgba(15, 23, 42, 0.32);
+:root {
+  --tone-panel: #202125;
+  --tone-card: #2a2a30;
+  --tone-rail: #1b1a20;
+  --tone-glow: #b44d70;
+  --tone-dusk: #6266aa;
+  --on-accent: #271820;
+  --text-primary: var(--tone-primary, #f6f1f4);
+  --text-secondary: var(--tone-secondary, #cbc3ca);
+  --text-muted: var(--tone-muted, #a9a2ac);
+  --accent: var(--tone-accent, #f29ab4);
+  --accent-hover: color-mix(in srgb, var(--accent) 82%, var(--text-primary));
+  --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
+  --accent-ring: color-mix(in srgb, var(--accent) 42%, transparent);
+  --danger: var(--tone-danger, #ff988c);
+  --warning: var(--tone-warning, #e6c184);
+  --success: var(--tone-success, #8dceba);
+  --danger-soft: color-mix(in srgb, var(--danger) 13%, transparent);
+  --warning-soft: color-mix(in srgb, var(--warning) 10%, transparent);
+  --warning-ring: color-mix(in srgb, var(--warning) 28%, transparent);
+  --surface-panel-native: color-mix(in srgb, var(--tone-panel) 32%, transparent);
+  --surface-panel-solid: color-mix(in srgb, var(--tone-panel) 94%, transparent);
+  --surface-card: color-mix(in srgb, var(--tone-card) 60%, transparent);
+  --surface-card-hover: color-mix(in srgb, var(--tone-card) 82%, var(--accent) 4%);
+  --surface-subtle: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  --surface-subtle-hover: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  --surface-input: color-mix(in srgb, var(--tone-card) 52%, transparent);
+  --surface-overlay: color-mix(in srgb, var(--tone-panel) 84%, transparent);
+  --border-panel: color-mix(in srgb, var(--text-primary) 13%, transparent);
+  --border-card: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  --border-card-hover: color-mix(in srgb, var(--accent) 34%, transparent);
+  --border-divider: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  --shadow-card: 0 1px 3px rgb(35 16 29 / 4%);
+  --shadow-card-hover: 0 4px 14px rgb(35 16 29 / 9%);
+  --peek-pill: color-mix(in srgb, var(--accent) 80%, transparent);
+  --scroll-thumb: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  --scroll-thumb-hover: var(--accent-ring);
+  --icon-rose: linear-gradient(135deg, var(--accent), var(--tone-glow));
+  --icon-dusk: linear-gradient(135deg, var(--tone-dusk), var(--tone-glow));
+  --icon-sage: linear-gradient(135deg, var(--success), var(--tone-dusk));
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 160ms;
   --dur-smooth: 220ms;
 }
 
 [data-theme='dark'] {
-  --surface-panel-native: rgba(20, 22, 28, 0.34);
-  --surface-panel-solid: rgba(24, 26, 32, 0.88);
-  --surface-card: rgba(255, 255, 255, 0.08);
-  --surface-card-hover: rgba(255, 255, 255, 0.14);
-  --surface-subtle: rgba(255, 255, 255, 0.075);
-  --surface-subtle-hover: rgba(255, 255, 255, 0.13);
-  --surface-input: rgba(255, 255, 255, 0.09);
-  --surface-overlay: rgba(20, 22, 28, 0.74);
-  --border-panel: rgba(255, 255, 255, 0.12);
-  --border-card: rgba(255, 255, 255, 0.085);
-  --border-card-hover: rgba(96, 205, 255, 0.34);
-  --border-divider: rgba(255, 255, 255, 0.08);
-  --text-primary: #f2f5f9;
-  --text-secondary: #a5aebd;
-  --text-muted: #747d8c;
-  --accent: #60cdff;
-  --accent-hover: #7ad6ff;
-  --accent-soft: rgba(96, 205, 255, 0.14);
-  --accent-ring: rgba(96, 205, 255, 0.35);
-  --danger: #ff99a4;
-  --danger-soft: rgba(255, 153, 164, 0.14);
-  --warning: #fce100;
-  --warning-soft: rgba(252, 225, 0, 0.14);
-  --success: #6ccb5f;
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --shadow-card-hover: 0 8px 20px rgba(0, 0, 0, 0.34);
-  --peek-pill: rgba(255, 255, 255, 0.34);
-  --scroll-thumb: rgba(255, 255, 255, 0.16);
-  --scroll-thumb-hover: rgba(255, 255, 255, 0.3);
+  color-scheme: dark;
+  --surface-panel-native: color-mix(in srgb, var(--tone-panel) 36%, transparent);
+  --surface-card: color-mix(in srgb, var(--tone-card) 50%, transparent);
+  --surface-card-hover: color-mix(in srgb, var(--tone-card) 68%, var(--accent) 6%);
+  --surface-input: color-mix(in srgb, var(--tone-rail) 44%, transparent);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 12%);
+  --shadow-card-hover: 0 4px 14px rgb(0 0 0 / 20%);
+}
+
+[data-has-bg='true'] {
+  --surface-card: color-mix(in srgb, var(--tone-card) 22%, transparent);
+  --surface-card-hover: color-mix(in srgb, var(--tone-card) 48%, var(--accent) 4%);
+  --surface-subtle: color-mix(in srgb, var(--tone-card) 16%, transparent);
+  --surface-subtle-hover: color-mix(in srgb, var(--tone-card) 34%, transparent);
+  --surface-input: color-mix(in srgb, var(--tone-card) 32%, transparent);
+  --surface-overlay: color-mix(in srgb, var(--tone-panel) 52%, transparent);
+  --border-card: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  --border-divider: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --shadow-card: 0 1px 5px rgb(48 37 46 / 6%);
+}
+
+[data-theme='dark'][data-has-bg='true'] {
+  --surface-card: color-mix(in srgb, var(--tone-panel) 24%, transparent);
+  --surface-card-hover: color-mix(in srgb, var(--tone-card) 42%, var(--accent) 6%);
+  --surface-subtle: color-mix(in srgb, var(--tone-panel) 18%, transparent);
+  --surface-subtle-hover: color-mix(in srgb, var(--tone-card) 32%, transparent);
+  --surface-input: color-mix(in srgb, var(--tone-rail) 28%, transparent);
+  --surface-overlay: color-mix(in srgb, var(--tone-panel) 50%, transparent);
+  --border-card: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --border-divider: color-mix(in srgb, var(--text-primary) 11%, transparent);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.dock-shell {
+  background-image:
+    radial-gradient(
+      ellipse 84% 44% at 0 0,
+      color-mix(in srgb, var(--tone-glow) 22%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 78% 46% at 0 100%,
+      color-mix(in srgb, var(--tone-dusk) 18%, transparent),
+      transparent
+    );
+}
+
+.dock-header {
+  background: color-mix(in srgb, var(--tone-rail) 26%, transparent);
+}
+
+[data-has-bg='true'] .dock-header {
+  background: color-mix(in srgb, var(--tone-rail) 12%, transparent);
+}
+
+[data-theme='dark'][data-has-bg='true'] .dock-header {
+  background: color-mix(in srgb, var(--tone-rail) 16%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.dock-rail {
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--tone-glow) 14%, transparent),
+      transparent 36%,
+      transparent 60%,
+      color-mix(in srgb, var(--tone-dusk) 18%, transparent)
+    ),
+    color-mix(in srgb, var(--tone-rail) 46%, transparent);
+}
+
+[data-has-bg='true'] .dock-rail {
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--tone-glow) 8%, transparent),
+      transparent 38%,
+      transparent 62%,
+      color-mix(in srgb, var(--tone-dusk) 10%, transparent)
+    ),
+    color-mix(in srgb, var(--tone-rail) 16%, transparent);
+}
+
+[data-theme='dark'][data-has-bg='true'] .dock-rail {
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--tone-glow) 11%, transparent),
+      transparent 38%,
+      transparent 62%,
+      color-mix(in srgb, var(--tone-dusk) 13%, transparent)
+    ),
+    color-mix(in srgb, var(--tone-rail) 20%, transparent);
+  backdrop-filter: blur(2.5px);
+}
+
+[data-theme='dark'][data-has-bg='true'] .fluent-card,
+[data-theme='dark'][data-has-bg='true'] .dock-glass-pane {
+  backdrop-filter: blur(2.5px);
+}
+
+[data-has-bg='true']:not([data-theme='dark']) .fluent-card,
+[data-has-bg='true']:not([data-theme='dark']) .dock-glass-pane {
+  backdrop-filter: blur(0.6px);
+}
+
+[data-has-bg='true']:not([data-theme='dark']) .dock-shell {
+  background-image: none;
+}
+
+.todo-nav-active {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 22%, transparent) 0%,
+    color-mix(in srgb, var(--tone-glow) 9%, transparent) 100%
+  );
+  color: var(--text-primary);
+}
+
+.todo-row-selected {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 24%, transparent) 0%,
+    color-mix(in srgb, var(--tone-glow) 10%, transparent) 100%
+  );
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+::selection {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.fluent-switch[aria-checked='true'] .fluent-switch-thumb {
+  background: var(--on-accent);
 }
 
 @layer base {
