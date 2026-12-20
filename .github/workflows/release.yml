@@ -1,0 +1,70 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows NSIS Installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows NSIS installer
+        run: npx tauri build --bundles nsis
+
+      - name: Collect release artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-artifacts | Out-Null
+          Copy-Item "src-tauri/target/release/bundle/nsis/*.exe" release-artifacts/ -ErrorAction Stop
+          Copy-Item "src-tauri/target/release/desk-dock.exe" "release-artifacts/DeskDock-portable-x64.exe" -ErrorAction SilentlyContinue
+          Get-ChildItem release-artifacts
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: DeskDock ${{ github.ref_name }} (Windows)
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ### Windows 小白一键安装
+            - **推荐下载**：`DeskDock_*_x64-setup.exe`（简体中文安装向导，双击下一步即可完成安装，支持开机自启）。
+            - **绿色便携版**：`DeskDock-portable-x64.exe`（免安装，双击即可运行，需 Windows 10/11 已安装 WebView2，Win11 默认自带）。
+
+            ### 本版本主要亮点
+            - **酒红微光 / 雾蓝**双套深浅主题 + 日间/夜间独立自定义壁纸 + 轻透玻璃层次
+            - **可扩展插件主题机制**：第三方插件可按规范声明全局主题配色
+            - **首页自由容器画布**：支持新增容器、拖角自由调节容器与组件宽高并自动贴合、一键隐藏标题纯净模式
+            - **可拖拽组件库 + 多实例独立配置**：待办清单与随手便签拆分为独立组件，同一组件可拖出多份并分别绑定不同文件分组/筛选条件
+            - **三栏待办视图**：分类导航、任务列表、右侧详情与子任务检查项进度条
+            - **一键固定到桌面**：透明微组件支持贴桌面底层（防 `Win+D` 隐藏）与置顶悬浮
+
+            欢迎体验并在 Issues 中提出任何想法或优化建议！
+          files: |
+            release-artifacts/*
