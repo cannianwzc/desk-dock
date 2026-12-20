@@ -230,7 +230,7 @@ export function ModuleManagerPanel({
               activeTab === 'store'
                 ? {
                     background: 'var(--accent)',
-                    color: '#ffffff',
+                    color: 'var(--on-accent)',
                     boxShadow: 'var(--shadow-card)',
                   }
                 : { color: 'var(--text-secondary)' }
@@ -316,7 +316,7 @@ export function ModuleManagerPanel({
               disabled={savingUrl}
               onClick={() => void handleApplyStoreUrl()}
               className="fluent-pill shrink-0 cursor-pointer rounded-lg px-2 py-0.5 text-[10.5px] font-semibold text-white disabled:opacity-50"
-              style={{ background: 'var(--accent)' }}
+              style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
             >
               {savingUrl ? '保存中' : '切换源'}
             </button>
@@ -628,7 +628,7 @@ export function ModuleManagerPanel({
                               title={`彻底卸载「${plugin.manifest.name}」并删除本地包`}
                               onClick={() => void onUninstallPlugin(plugin.id)}
                               className="fluent-icon-btn cursor-pointer rounded-lg p-1.5 disabled:opacity-45"
-                              style={{ background: 'var(--surface-subtle)', color: '#ef4444' }}
+                              style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -721,7 +721,7 @@ export function ModuleManagerPanel({
                 <div className="flex items-center gap-2.5">
                   <span
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white"
-                    style={{ background: 'linear-gradient(135deg, #0A84FF, #8B5CF6)' }}
+                    style={{ background: 'var(--icon-dusk)' }}
                   >
                     <Store className="h-4 w-4" />
                   </span>
@@ -763,7 +763,7 @@ export function ModuleManagerPanel({
                   type="button"
                   onClick={onRefreshCatalog}
                   className="fluent-pill mt-1 inline-flex cursor-pointer items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold text-white"
-                  style={{ background: 'var(--accent)' }}
+                  style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
                 >
                   <RefreshCw className="h-3 w-3" />
                   重试连接
@@ -876,7 +876,10 @@ export function ModuleManagerPanel({
                                       type="button"
                                       onClick={() => onOpenPlugin(item.id)}
                                       className="fluent-pill cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white"
-                                      style={{ background: 'var(--accent)' }}
+                                      style={{
+                                        background: 'var(--accent)',
+                                        color: 'var(--on-accent)',
+                                      }}
                                     >
                                       打开
                                     </button>
@@ -945,7 +948,10 @@ export function ModuleManagerPanel({
                                     disabled={busy}
                                     onClick={() => void onTogglePluginEnabled(item.id, true)}
                                     className="fluent-pill cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
-                                    style={{ background: 'var(--accent)' }}
+                                    style={{
+                                      background: 'var(--accent)',
+                                      color: 'var(--on-accent)',
+                                    }}
                                   >
                                     重新启用
                                   </button>
@@ -967,7 +973,10 @@ export function ModuleManagerPanel({
                                   title="彻底卸载"
                                   onClick={() => void onUninstallPlugin(item.id)}
                                   className="fluent-icon-btn cursor-pointer rounded-lg p-1.5 disabled:opacity-50"
-                                  style={{ background: 'var(--surface-subtle)', color: '#ef4444' }}
+                                  style={{
+                                    background: 'var(--danger-soft)',
+                                    color: 'var(--danger)',
+                                  }}
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -986,7 +995,7 @@ export function ModuleManagerPanel({
                                 disabled={busy}
                                 onClick={() => void onInstallPlugin(item.id)}
                                 className="fluent-pill inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
-                                style={{ background: 'var(--accent)' }}
+                                style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
                               >
                                 {busy ? (
                                   <>

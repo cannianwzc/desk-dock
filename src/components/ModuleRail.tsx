@@ -180,10 +180,9 @@ export const ModuleRail = memo(function ModuleRail({
   return (
     <aside
       aria-label="工具选择"
-      className="flex w-11 shrink-0 flex-col items-center justify-between py-2.5"
+      className="dock-rail flex w-11 shrink-0 flex-col items-center justify-between py-2.5"
       style={{
         borderRight: '1px solid var(--border-divider)',
-        background: 'var(--surface-subtle)',
       }}
     >
       <nav className="relative flex flex-col items-center" style={{ gap: `${RAIL_ITEM_GAP}px` }}>
@@ -274,7 +273,7 @@ export const ModuleRail = memo(function ModuleRail({
                 ...(isDropHovered
                   ? {
                       background: 'var(--accent)',
-                      color: '#ffffff',
+                      color: 'var(--on-accent)',
                       boxShadow: '0 0 0 2px var(--accent-ring)',
                     }
                   : canDropHere

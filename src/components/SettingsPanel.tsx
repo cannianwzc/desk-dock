@@ -1,13 +1,17 @@
-import { ArrowLeft, ImagePlus, Moon, Settings, Sun, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, ImagePlus, Moon, Settings, Sun, Trash2 } from 'lucide-react';
 import { type ChangeEvent, type RefObject, useCallback, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { useDockStore } from '@/store/useDockStore';
+import type { Palette } from '@/theme/palettes';
 import type { DockEdge, DockTheme } from '@/types/dock';
 import type { ToastTone } from '@/types/module';
 import { DesktopWidgetsSection } from '@/widgets/DesktopWidgetsSection';
 
 interface SettingsPanelProps {
+  palettes: Palette[];
+  activePalette: Palette;
+  onSelectPalette: (id: string) => void;
   theme: DockTheme;
   pinned: boolean;
   edge: DockEdge;
@@ -43,6 +47,9 @@ function extractErrorMessage(error: unknown, fallback: string): string {
 }
 
 export function SettingsPanel({
+  palettes,
+  activePalette,
+  onSelectPalette,
   theme,
   pinned,
   edge,
@@ -148,9 +155,9 @@ export function SettingsPanel({
         <div className="flex items-center justify-between gap-1">
           <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold">
             {isLightSlot ? (
-              <Sun className="h-3.5 w-3.5 text-amber-500" />
+              <Sun className="h-3.5 w-3.5 text-[var(--warning)]" />
             ) : (
-              <Moon className="h-3.5 w-3.5 text-sky-400" />
+              <Moon className="h-3.5 w-3.5 text-[var(--accent)]" />
             )}
             {label}
           </span>
@@ -230,6 +237,83 @@ export function SettingsPanel({
       </div>
 
       <div className="desk-scroll min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+        <section
+          className="space-y-2 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] p-2.5"
+          aria-label="外观配色"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold">外观配色</h3>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="fluent-pill inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--surface-subtle)] px-2 py-1 text-[11px]"
+            >
+              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              {isDark ? '切至浅色' : '切至深色'}
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {palettes.map((p) => {
+              const selected = p.id === activePalette.id;
+              const colors = p[theme];
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={selected}
+                  title={p.id.startsWith('plugin:') ? `${p.name} · ${p.id}` : p.name}
+                  onClick={() => onSelectPalette(p.id)}
+                  className="fluent-pill flex min-w-0 cursor-pointer flex-col gap-1 rounded-lg border p-1.5 text-left"
+                  style={{
+                    borderColor: selected ? 'var(--accent)' : 'var(--border-divider)',
+                    background: selected ? 'var(--accent-soft)' : 'var(--surface-subtle)',
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="flex h-10 w-full items-center gap-2 overflow-hidden rounded-md pr-2"
+                    style={{ background: colors.panel }}
+                  >
+                    <span
+                      className="flex h-full w-6 flex-col items-center justify-center gap-1"
+                      style={{
+                        background: `linear-gradient(${colors.glow}, ${colors.rail} 60%, ${colors.dusk})`,
+                      }}
+                    >
+                      <span className="h-2 w-2 rounded-sm" style={{ background: colors.accent }} />
+                      <span
+                        className="h-1.5 w-1.5 rounded-sm opacity-60"
+                        style={{ background: colors.primary }}
+                      />
+                    </span>
+                    <span className="flex flex-1 flex-col gap-1.5">
+                      <span
+                        className="h-[3px] w-2/3 rounded-full"
+                        style={{ background: colors.primary }}
+                      />
+                      <span
+                        className="h-2 rounded-sm"
+                        style={{
+                          background: `color-mix(in srgb, ${colors.accent} 24%, transparent)`,
+                          borderLeft: `2px solid ${colors.accent}`,
+                        }}
+                      />
+                    </span>
+                  </span>
+                  <span className="flex w-full items-center gap-1 px-0.5 text-[11px] font-medium">
+                    <span className="truncate">{p.name}</span>
+                    {p.id.startsWith('plugin:') && (
+                      <span className="shrink-0 text-[9px] text-[var(--text-muted)]">插件</span>
+                    )}
+                    {selected && (
+                      <Check className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
         <div className="space-y-2">
           <div className="grid grid-cols-2 gap-2">
             {renderBgSlot('light', '日间背景图', lightBgUrl, lightInputRef)}
@@ -257,24 +341,6 @@ export function SettingsPanel({
               </span>
             </div>
           ) : null}
-        </div>
-
-        <div className="fluent-card flex items-center justify-between gap-3 rounded-xl px-3 py-2.5">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold">外观主题</p>
-            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              当前为{isDark ? '深色毛玻璃' : '浅色毛玻璃'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="fluent-pill inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium"
-            style={{ background: 'var(--surface-subtle)', color: 'var(--text-primary)' }}
-          >
-            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            {isDark ? '切至浅色' : '切至深色'}
-          </button>
         </div>
 
         <div className="fluent-card flex items-center justify-between gap-3 rounded-xl px-3 py-2.5">

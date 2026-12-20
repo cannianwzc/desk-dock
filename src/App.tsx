@@ -12,6 +12,7 @@ import { buildPluginGradient, resolvePluginIcon } from '@/plugins/pluginIcons';
 import { useDockStore } from '@/store/useDockStore';
 import { usePluginStore } from '@/store/usePluginStore';
 import { useToastStore } from '@/store/useToastStore';
+import { usePalette } from '@/theme/usePalette';
 import type { ResizeDirection } from '@/types/dock';
 import type { DockModuleDefinition, DockModuleHostContext } from '@/types/module';
 import { fromPluginTabId, toPluginTabId } from '@/types/plugin';
@@ -68,6 +69,8 @@ export function App() {
     pinned,
     edge,
     theme,
+    hasLightBg,
+    hasDarkBg,
     nativeBackdrop,
     enabledModules,
     activeModuleId,
@@ -79,6 +82,8 @@ export function App() {
       pinned: s.pinned,
       edge: s.edge,
       theme: s.theme,
+      hasLightBg: s.hasLightBg,
+      hasDarkBg: s.hasDarkBg,
       nativeBackdrop: s.nativeBackdrop,
       enabledModules: s.enabledModules,
       activeModuleId: s.activeModuleId,
@@ -229,9 +234,14 @@ export function App() {
     };
   }, [init]);
 
+  const paletteId = useDockStore((s) => s.paletteId);
+  const setPalette = useDockStore((s) => s.setPalette);
+  const { palettes, active: activePalette } = usePalette(theme, paletteId, installedPlugins);
+
+  const hasActiveBg = theme === 'dark' ? hasDarkBg : hasLightBg;
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
+    document.documentElement.dataset.hasBg = hasActiveBg ? 'true' : 'false';
+  }, [hasActiveBg]);
 
   // 响应桌面独立小组件发来的“在侧边栏打开完整积木”跳转指令
   useEffect(() => {
@@ -427,6 +437,7 @@ export function App() {
       try {
         const target = installedPlugins.find((p) => p.id === pluginId);
         await setPluginEnabled(pluginId, enabled);
+        if (!enabled && paletteId === toPluginTabId(pluginId)) await setPalette('wine');
         if (!enabled && activeModuleId === toPluginTabId(pluginId)) {
           setActiveModuleId('home');
         }
@@ -440,7 +451,15 @@ export function App() {
         notify(toBridgeError(err, '切换模块运行状态失败').message, 'error');
       }
     },
-    [activeModuleId, installedPlugins, notify, setActiveModuleId, setPluginEnabled],
+    [
+      activeModuleId,
+      installedPlugins,
+      notify,
+      paletteId,
+      setPalette,
+      setActiveModuleId,
+      setPluginEnabled,
+    ],
   );
 
   const handleUninstallPlugin = useCallback(
@@ -448,6 +467,7 @@ export function App() {
       try {
         const target = installedPlugins.find((p) => p.id === pluginId);
         await uninstallPlugin(pluginId, true);
+        if (paletteId === toPluginTabId(pluginId)) await setPalette('wine');
         if (activeModuleId === toPluginTabId(pluginId)) {
           setActiveModuleId('home');
         }
@@ -465,6 +485,8 @@ export function App() {
       notify,
       setActiveModuleId,
       settingsPluginId,
+      paletteId,
+      setPalette,
       uninstallPlugin,
     ],
   );
@@ -761,6 +783,9 @@ export function App() {
             >
               <Suspense fallback={null}>
                 <SettingsPanel
+                  palettes={palettes}
+                  activePalette={activePalette}
+                  onSelectPalette={setPalette}
                   theme={theme}
                   pinned={pinned}
                   edge={edge}

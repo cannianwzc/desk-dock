@@ -31,7 +31,7 @@ export function DragTransferOverlay() {
       <div className="flex items-center gap-1.5">
         <span
           className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-white"
-          style={{ background: 'var(--accent)' }}
+          style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
         >
           <KindIcon className="h-3 w-3" />
         </span>

@@ -99,9 +99,11 @@ export function SidebarShell({
       {/* 保活挂载主工作台容器：窗口折叠时通过 hidden + inert 保留模块监听、表单与滚动状态 */}
       <main
         inert={!expanded ? true : undefined}
-        className={`relative h-full w-full flex-col overflow-hidden ${expanded ? 'flex' : 'hidden'}`}
+        className={`dock-shell relative h-full w-full flex-col overflow-hidden ${expanded ? 'flex' : 'hidden'}`}
         style={{
-          background: nativeBackdrop ? 'var(--surface-panel-native)' : 'var(--surface-panel-solid)',
+          backgroundColor: nativeBackdrop
+            ? 'var(--surface-panel-native)'
+            : 'var(--surface-panel-solid)',
           border: '1px solid var(--border-panel)',
           color: 'var(--text-primary)',
         }}
@@ -109,8 +111,10 @@ export function SidebarShell({
         <DockBackgroundLayer />
 
         <header
-          className="relative z-10 flex h-10 shrink-0 items-center justify-between px-3"
-          style={{ borderBottom: '1px solid var(--border-divider)' }}
+          className="dock-header relative z-10 flex h-10 shrink-0 items-center justify-between px-3"
+          style={{
+            borderBottom: '1px solid var(--border-divider)',
+          }}
         >
           <div
             onMouseDown={handleDragMouseDown}
@@ -119,7 +123,7 @@ export function SidebarShell({
           >
             <span
               className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10px] font-semibold text-white shadow-xs"
-              style={{ background: 'var(--accent)' }}
+              style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
             >
               D
             </span>
