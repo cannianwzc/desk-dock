@@ -22,3 +22,7 @@ pnpm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# DeskDock Hub server runtime data
+server/data/
+server/.env

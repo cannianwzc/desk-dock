@@ -1,6 +1,6 @@
 {
   "name": "desk-dock",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "轻量级 Windows 贴边侧边栏桌面管理工具（Tauri v2 + React + Rust）",
@@ -14,8 +14,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "format:check": "prettier --check .",
     "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "check": "npm run typecheck && npm run lint && npm run format:check"
   },
   "dependencies": {

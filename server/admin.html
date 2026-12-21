@@ -1,0 +1,1944 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DeskDock · 管理控制台</title>
+  <style>
+    :root,
+    [data-theme="dark"] {
+      --bg-base: #0b0c10;
+      --veil-rgb: 11, 12, 17;
+      --glass-sider: rgba(14, 15, 21, 0.70);
+      --glass-header: rgba(14, 15, 21, 0.56);
+      --glass-card: rgba(21, 22, 30, 0.64);
+      --glass-card-hover: rgba(28, 30, 40, 0.76);
+      --glass-drawer: rgba(16, 17, 24, 0.86);
+      --glass-input: rgba(10, 11, 16, 0.56);
+      --glass-subtle: rgba(255, 255, 255, 0.045);
+      --glass-active: rgba(255, 255, 255, 0.10);
+      --glass-tag: rgba(255, 255, 255, 0.075);
+      --border: rgba(255, 255, 255, 0.085);
+      --border-soft: rgba(255, 255, 255, 0.055);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      --text-1: rgba(255, 255, 255, 0.92);
+      --text-2: rgba(255, 255, 255, 0.62);
+      --text-3: rgba(255, 255, 255, 0.38);
+      --primary-bg: #f4f4f6;
+      --primary-hover: #ffffff;
+      --primary-fg: #111216;
+      --link: #93c5fd;
+      --link-soft: rgba(147, 197, 253, 0.12);
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.13);
+      --danger-border: rgba(248, 113, 113, 0.32);
+      --switch-off: rgba(255, 255, 255, 0.16);
+      --switch-on: #f4f4f6;
+      --switch-thumb-on: #111216;
+      --shadow-card: 0 8px 28px -8px rgba(0, 0, 0, 0.42);
+      --shadow-drawer: -14px 0 44px rgba(0, 0, 0, 0.62);
+      --media-grad: linear-gradient(135deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.02));
+    }
+
+    [data-theme="light"] {
+      --bg-base: #eef1f6;
+      --veil-rgb: 245, 247, 251;
+      --glass-sider: rgba(255, 255, 255, 0.72);
+      --glass-header: rgba(255, 255, 255, 0.62);
+      --glass-card: rgba(255, 255, 255, 0.74);
+      --glass-card-hover: rgba(255, 255, 255, 0.88);
+      --glass-drawer: rgba(255, 255, 255, 0.88);
+      --glass-input: rgba(255, 255, 255, 0.72);
+      --glass-subtle: rgba(15, 23, 42, 0.035);
+      --glass-active: rgba(15, 23, 42, 0.075);
+      --glass-tag: rgba(15, 23, 42, 0.06);
+      --border: rgba(15, 23, 42, 0.085);
+      --border-soft: rgba(15, 23, 42, 0.055);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+      --text-1: rgba(15, 23, 42, 0.92);
+      --text-2: rgba(15, 23, 42, 0.62);
+      --text-3: rgba(15, 23, 42, 0.42);
+      --primary-bg: #18181b;
+      --primary-hover: #27272a;
+      --primary-fg: #ffffff;
+      --link: #2563eb;
+      --link-soft: rgba(37, 99, 235, 0.09);
+      --ok: #16a34a;
+      --warn: #d97706;
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.08);
+      --danger-border: rgba(220, 38, 38, 0.28);
+      --switch-off: rgba(15, 23, 42, 0.18);
+      --switch-on: #18181b;
+      --switch-thumb-on: #ffffff;
+      --shadow-card: 0 8px 24px -10px rgba(15, 23, 42, 0.10);
+      --shadow-drawer: -12px 0 36px rgba(15, 23, 42, 0.14);
+      --media-grad: linear-gradient(135deg, rgba(15, 23, 42, 0.05), rgba(15, 23, 42, 0.02));
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg-base);
+      color: var(--text-1);
+      font-size: 13px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Atmospheric Wallpaper + Tunable Veil */
+    .wallpaper-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      transition: background-image 0.35s ease;
+    }
+    .wallpaper-veil {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background: rgba(var(--veil-rgb), var(--veil-alpha, 0.56));
+      transition: background 0.25s ease;
+    }
+
+    .hidden { display: none !important; }
+    .mono { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+
+    /* ================= CONTROLS (CINDY SILKY GLASS) ================= */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--glass-subtle);
+      color: var(--text-1);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.16s ease;
+      backdrop-filter: blur(10px);
+    }
+    .btn:hover:not(:disabled) {
+      background: var(--glass-active);
+      border-color: var(--border-strong);
+    }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--primary-bg);
+      border-color: transparent;
+      color: var(--primary-fg);
+      font-weight: 600;
+      backdrop-filter: none;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+      border-color: transparent;
+      color: var(--primary-fg);
+    }
+    .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
+    .btn-link {
+      border: none;
+      background: transparent;
+      color: var(--link);
+      height: auto;
+      padding: 3px 7px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.14s;
+    }
+    .btn-link:hover { background: var(--link-soft); }
+    .btn-link.danger { color: var(--danger); }
+    .btn-link.danger:hover { background: var(--danger-soft); }
+    .btn-danger { color: var(--danger); border-color: var(--danger-border); background: var(--danger-soft); }
+    .btn-danger:hover:not(:disabled) { border-color: var(--danger); }
+
+    input, textarea, select {
+      width: 100%;
+      height: 33px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--glass-input);
+      color: var(--text-1);
+      font-size: 12.5px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.16s, background 0.16s;
+    }
+    input::placeholder, textarea::placeholder { color: var(--text-3); }
+    input:focus, textarea:focus, select:focus { border-color: var(--border-strong); }
+    select option { background: #181920; color: #f4f4f6; }
+    [data-theme="light"] select option { background: #ffffff; color: #18181b; }
+    textarea { height: auto; min-height: 84px; padding: 9px 11px; resize: vertical; }
+    label.field-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-2);
+      margin-bottom: 6px;
+    }
+
+    .status-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-2);
+      white-space: nowrap;
+    }
+    .status-dot::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--text-3);
+      flex-shrink: 0;
+    }
+    .status-dot.ok::before { background: var(--ok); box-shadow: 0 0 8px rgba(74, 222, 128, 0.5); }
+    .status-dot.ok { color: var(--text-1); }
+    .status-dot.warn::before { background: var(--warn); }
+    .status-dot.warn { color: var(--text-1); }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 6px;
+      background: var(--glass-tag);
+      border: 1px solid var(--border-soft);
+      color: var(--text-2);
+      font-size: 11.5px;
+      white-space: nowrap;
+    }
+    .tag.accent { color: var(--text-1); border-color: var(--border); }
+
+    .switch {
+      position: relative;
+      width: 34px;
+      height: 18px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--switch-off);
+      cursor: pointer;
+      transition: background 0.18s;
+      flex-shrink: 0;
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 1.5px;
+      left: 2px;
+      width: 13px;
+      height: 13px;
+      border-radius: 999px;
+      background: var(--text-2);
+      transition: transform 0.18s, background 0.18s;
+    }
+    .switch.on { background: var(--switch-on); border-color: transparent; }
+    .switch.on::after { transform: translateX(15px); background: var(--switch-thumb-on); }
+
+    /* ================= LOGIN ================= */
+    .login-page {
+      position: relative;
+      z-index: 1;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .login-panel {
+      width: 100%;
+      max-width: 390px;
+      background: var(--glass-card);
+      backdrop-filter: blur(26px) saturate(140%);
+      -webkit-backdrop-filter: blur(26px) saturate(140%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px 28px;
+      box-shadow: var(--bevel), var(--shadow-card);
+    }
+    .logo-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--primary-bg);
+      color: var(--primary-fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+    .pw-wrap { position: relative; }
+    .pw-wrap input { padding-right: 36px; height: 38px; }
+    .pw-eye {
+      position: absolute;
+      right: 4px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 30px;
+      height: 30px;
+      border: none;
+      background: transparent;
+      color: var(--text-3);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 6px;
+    }
+    .pw-eye:hover { color: var(--text-1); background: var(--glass-subtle); }
+
+    /* ================= ADMIN SHELL (CINDY TRANSLUCENT FRAME) ================= */
+    .admin-layout {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      min-height: 100vh;
+    }
+    .sider {
+      width: 222px;
+      flex-shrink: 0;
+      background: var(--glass-sider);
+      backdrop-filter: blur(24px) saturate(135%);
+      -webkit-backdrop-filter: blur(24px) saturate(135%);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      transition: width 0.18s ease;
+    }
+    .sider.collapsed { width: 64px; }
+    .sider.collapsed .sider-text,
+    .sider.collapsed .menu-badge,
+    .sider.collapsed .sider-group-label,
+    .sider.collapsed .sider-bottom { display: none; }
+    .sider.collapsed .menu-item { justify-content: center; padding: 0; }
+    .sider.collapsed .sider-brand { justify-content: center; padding: 0; }
+
+    .sider-brand {
+      height: 50px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .sider-menu {
+      padding: 12px 10px;
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .sider-group-label {
+      font-size: 11px;
+      color: var(--text-3);
+      padding: 10px 10px 4px;
+      letter-spacing: 0.02em;
+    }
+    .menu-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 36px;
+      padding: 0 11px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      width: 100%;
+      text-align: left;
+      transition: all 0.15s ease;
+    }
+    .menu-item:hover { background: var(--glass-subtle); color: var(--text-1); }
+    .menu-item.active {
+      background: var(--glass-active);
+      border-color: var(--border);
+      color: var(--text-1);
+      font-weight: 600;
+      box-shadow: var(--bevel);
+    }
+    .menu-badge {
+      margin-left: auto;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--danger);
+      color: #fff;
+      font-size: 10.5px;
+      line-height: 18px;
+      text-align: center;
+      font-weight: 600;
+    }
+    .sider-bottom {
+      padding: 12px 14px;
+      border-top: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-3);
+    }
+
+    .content-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .header-bar {
+      height: 50px;
+      padding: 0 22px;
+      background: var(--glass-header);
+      backdrop-filter: blur(20px) saturate(130%);
+      -webkit-backdrop-filter: blur(20px) saturate(130%);
+      border-bottom: 1px solid var(--border-soft);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .header-left { display: flex; align-items: center; gap: 10px; }
+    .breadcrumb {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      color: var(--text-3);
+    }
+    .breadcrumb strong { color: var(--text-1); font-weight: 600; }
+    .icon-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-2);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.14s;
+    }
+    .icon-btn:hover { background: var(--glass-subtle); border-color: var(--border); color: var(--text-1); }
+
+    .main-area {
+      padding: 20px 24px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex: 1;
+    }
+
+    /* ================= GLASS PANELS & TABLES ================= */
+    .panel {
+      background: var(--glass-card);
+      backdrop-filter: blur(20px) saturate(135%);
+      -webkit-backdrop-filter: blur(20px) saturate(135%);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      box-shadow: var(--bevel), var(--shadow-card);
+      overflow: hidden;
+    }
+    .panel-head {
+      padding: 13px 18px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .panel-title { font-size: 13.5px; font-weight: 600; color: var(--text-1); }
+    .panel-body { padding: 16px 18px; }
+
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .stat-card {
+      background: var(--glass-card);
+      backdrop-filter: blur(20px) saturate(135%);
+      -webkit-backdrop-filter: blur(20px) saturate(135%);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 16px 18px;
+      box-shadow: var(--bevel), var(--shadow-card);
+      transition: border-color 0.16s, background 0.16s;
+    }
+    .stat-card:hover { border-color: var(--border-strong); background: var(--glass-card-hover); }
+    .stat-label { font-size: 12px; color: var(--text-2); }
+    .stat-num { font-size: 26px; font-weight: 700; margin-top: 6px; letter-spacing: -0.025em; }
+    .stat-sub { font-size: 11.5px; color: var(--text-3); margin-top: 4px; }
+
+    .two-col { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 16px; }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .toolbar-left { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+    .toolbar-right { display: flex; align-items: center; gap: 8px; }
+
+    .view-switch {
+      display: inline-flex;
+      padding: 2px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--glass-input);
+    }
+    .view-switch button {
+      height: 27px;
+      padding: 0 10px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .view-switch button.active {
+      background: var(--glass-active);
+      color: var(--text-1);
+      font-weight: 600;
+    }
+
+    /* Data Tables */
+    .table-wrap { width: 100%; overflow-x: auto; }
+    table.admin-table { width: 100%; border-collapse: collapse; text-align: left; }
+    table.admin-table th {
+      background: var(--glass-subtle);
+      color: var(--text-2);
+      font-weight: 500;
+      font-size: 12px;
+      padding: 10px 15px;
+      border-bottom: 1px solid var(--border-soft);
+      white-space: nowrap;
+    }
+    table.admin-table td {
+      padding: 12px 15px;
+      border-bottom: 1px solid var(--border-soft);
+      vertical-align: middle;
+      font-size: 12.5px;
+    }
+    table.admin-table tbody tr:hover { background: var(--glass-subtle); }
+    table.admin-table tbody tr:last-child td { border-bottom: none; }
+
+    /* ================= PLUGIN GLASS CARDS (COVER + ACTION BAR) ================= */
+    .plugin-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(276px, 1fr));
+      gap: 16px;
+    }
+    .plugin-card {
+      background: var(--glass-card);
+      backdrop-filter: blur(20px) saturate(135%);
+      -webkit-backdrop-filter: blur(20px) saturate(135%);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--bevel), var(--shadow-card);
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s, background 0.18s;
+    }
+    .plugin-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+      background: var(--glass-card-hover);
+    }
+    .plugin-card.offline { opacity: 0.65; }
+
+    .card-cover {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: var(--media-grad);
+      border-bottom: 1px solid var(--border-soft);
+      cursor: pointer;
+      overflow: hidden;
+    }
+    .card-cover img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.3s ease;
+    }
+    .plugin-card:hover .card-cover img { transform: scale(1.03); }
+    .card-cover-placeholder {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-2);
+      font-size: 24px;
+      font-weight: 700;
+      background: var(--media-grad);
+    }
+
+    .card-body {
+      padding: 14px 15px;
+      cursor: pointer;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .card-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card-name { font-size: 14px; font-weight: 600; color: var(--text-1); }
+    .card-desc {
+      font-size: 12px;
+      color: var(--text-2);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .card-meta {
+      margin-top: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-3);
+    }
+    .card-actions {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-top: 1px solid var(--border-soft);
+      background: var(--glass-subtle);
+    }
+    .card-actions button {
+      height: 35px;
+      border: none;
+      border-right: 1px solid var(--border-soft);
+      background: transparent;
+      color: var(--text-2);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.14s, color 0.14s;
+    }
+    .card-actions button:last-child { border-right: none; }
+    .card-actions button:hover { background: var(--glass-active); color: var(--text-1); }
+
+    /* ================= DRAWERS ================= */
+    .drawer-mask {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(5, 6, 10, 0.45);
+      backdrop-filter: blur(4px);
+      display: flex;
+      justify-content: flex-end;
+    }
+    .drawer {
+      width: 100%;
+      max-width: 520px;
+      height: 100vh;
+      background: var(--glass-drawer);
+      backdrop-filter: blur(28px) saturate(145%);
+      -webkit-backdrop-filter: blur(28px) saturate(145%);
+      border-left: 1px solid var(--border);
+      box-shadow: var(--shadow-drawer);
+      display: flex;
+      flex-direction: column;
+    }
+    .drawer-head {
+      height: 54px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .drawer-body {
+      padding: 18px 20px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .drawer-foot {
+      padding: 13px 20px;
+      border-top: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .detail-cover {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--media-grad);
+    }
+    .detail-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .cover-bar { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; }
+    .cover-bar .btn { background: rgba(14, 15, 21, 0.76); color: #fff; border-color: rgba(255, 255, 255, 0.18); }
+
+    .desc-table {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      border-collapse: collapse;
+      overflow: hidden;
+    }
+    .desc-table th, .desc-table td {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border-soft);
+      font-size: 12.5px;
+      text-align: left;
+    }
+    .desc-table tr:last-child th, .desc-table tr:last-child td { border-bottom: none; }
+    .desc-table th {
+      width: 96px;
+      background: var(--glass-subtle);
+      color: var(--text-2);
+      font-weight: 500;
+      border-right: 1px solid var(--border-soft);
+    }
+
+    .dropzone {
+      border: 1px dashed var(--border-strong);
+      border-radius: 12px;
+      padding: 28px 16px;
+      text-align: center;
+      background: var(--glass-subtle);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .dropzone:hover, .dropzone.dragover { border-color: var(--text-1); background: var(--glass-active); }
+
+    /* Wallpaper customizer slots */
+    .wp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .wp-slot {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--glass-subtle);
+    }
+    .wp-preview {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background-size: cover;
+      background-position: center;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .wp-slot-foot {
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .empty-cell { padding: 36px 16px; text-align: center; color: var(--text-3); font-size: 12.5px; }
+
+    .toast {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 100;
+      background: var(--glass-drawer);
+      backdrop-filter: blur(20px);
+      color: var(--text-1);
+      border: 1px solid var(--border-strong);
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      box-shadow: var(--shadow-card);
+      display: none;
+    }
+    .toast.err { border-color: var(--danger-border); color: var(--danger); }
+
+    @media (max-width: 1024px) {
+      .stat-row { grid-template-columns: repeat(2, 1fr); }
+      .two-col, .wp-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 760px) {
+      .sider { display: none; }
+      .form-grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div id="wallpaperLayer" class="wallpaper-layer" aria-hidden="true"></div>
+  <div class="wallpaper-veil" aria-hidden="true"></div>
+
+  <!-- ================= 1. LOGIN ================= -->
+  <section id="loginStage" class="login-page">
+    <form id="loginForm" class="login-panel" autocomplete="off">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:22px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span class="logo-mark">D</span>
+          <div>
+            <div style="font-size:15px;font-weight:700;">DeskDock 管理后台</div>
+            <div id="loginDomain" class="mono" style="font-size:11.5px;color:var(--text-3);">deskdock.sixuw.cn</div>
+          </div>
+        </div>
+        <span class="status-dot ok">在线</span>
+      </div>
+
+      <div style="margin-bottom:16px;">
+        <label class="field-label" for="tokenInput">
+          <span>管理口令（ADMIN_TOKEN）</span>
+          <button type="button" id="fillLocalBtn" class="btn-link hidden" style="padding:0;">填入本地默认</button>
+        </label>
+        <div class="pw-wrap">
+          <input id="tokenInput" name="dd-admin-token" type="password" autocomplete="new-password" placeholder="请输入管理口令" required />
+          <button type="button" id="togglePwBtn" class="pw-eye" aria-label="显示口令">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <button id="loginBtn" type="submit" class="btn btn-primary" style="width:100%;height:38px;">进入控制台</button>
+      <div style="display:flex;justify-content:flex-end;margin-top:12px;">
+        <button type="button" class="btn-link" onclick="toggleTheme()" id="loginThemeBtn">切换浅色模式</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- ================= 2. ADMIN CONSOLE SHELL ================= -->
+  <div id="adminShell" class="admin-layout hidden">
+    <aside id="sider" class="sider">
+      <div class="sider-brand">
+        <span class="logo-mark">D</span>
+        <span class="sider-text" style="font-weight:700;font-size:14.5px;letter-spacing:-0.01em;">DeskDock</span>
+      </div>
+      <nav class="sider-menu">
+        <div class="sider-group-label">工作空间</div>
+        <button class="menu-item active" data-page="workbench">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+          <span class="sider-text">工作台</span>
+        </button>
+        <button class="menu-item" data-page="plugins">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+          <span class="sider-text">插件管理</span>
+        </button>
+        <button class="menu-item" data-page="announcements">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+          <span class="sider-text">公告管理</span>
+        </button>
+        <button class="menu-item" data-page="feedback">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span class="sider-text">意见反馈</span>
+          <span id="fbMenuBadge" class="menu-badge hidden">0</span>
+        </button>
+
+        <div class="sider-group-label" style="margin-top:8px;">偏好与系统</div>
+        <button class="menu-item" data-page="system">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="sider-text">系统配置</span>
+        </button>
+      </nav>
+      <div class="sider-bottom">
+        <span class="status-dot ok" id="siderDomain">deskdock.sixuw.cn</span>
+      </div>
+    </aside>
+
+    <div class="content-col">
+      <header class="header-bar">
+        <div class="header-left">
+          <button id="collapseBtn" class="icon-btn" title="折叠菜单">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div class="breadcrumb">
+            <span>DeskDock Hub</span>
+            <span>/</span>
+            <strong id="crumbText">工作台</strong>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button id="refreshBtn" class="icon-btn" title="刷新数据">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
+          <button id="themeToggleBtn" class="icon-btn" onclick="toggleTheme()" title="切换深色 / 浅色模式" aria-label="切换深色 / 浅色模式"></button>
+          <button id="logoutBtn" class="btn btn-sm">退出登录</button>
+        </div>
+      </header>
+
+      <main class="main-area">
+        <!-- PAGE 1: WORKBENCH -->
+        <section id="page-workbench" class="page-view" style="display:flex;flex-direction:column;gap:16px;">
+          <div class="stat-row">
+            <div class="stat-card">
+              <div class="stat-label">已上架插件</div>
+              <div class="stat-num tabular" id="stPlugins">0</div>
+              <div class="stat-sub" id="stPluginsSub">共 0 款</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">累计下载次数</div>
+              <div class="stat-num tabular" id="stDownloads">0</div>
+              <div class="stat-sub">全量 .zip 包校验分发</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">展示中公告</div>
+              <div class="stat-num tabular" id="stAnn">0</div>
+              <div class="stat-sub" id="stAnnSub">共 0 条配置</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">待处理反馈</div>
+              <div class="stat-num tabular" id="stFb">0</div>
+              <div class="stat-sub" id="stFbSub">共 0 条留言</div>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-head">
+                <span class="panel-title">待处理意见反馈</span>
+                <button class="btn-link" onclick="goPage('feedback')">查看全部</button>
+              </div>
+              <div class="table-wrap">
+                <table class="admin-table">
+                  <thead><tr><th>分类</th><th>内容</th><th>时间</th><th style="width:92px;">操作</th></tr></thead>
+                  <tbody id="wbFbTable"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <span class="panel-title">插件分发概览</span>
+                <button class="btn-link" onclick="goPage('plugins')">进入插件管理</button>
+              </div>
+              <div class="table-wrap">
+                <table class="admin-table">
+                  <thead><tr><th>插件</th><th>版本</th><th>下载</th><th>状态</th></tr></thead>
+                  <tbody id="wbPluginTable"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- PAGE 2: PLUGIN MANAGEMENT -->
+        <section id="page-plugins" class="page-view hidden" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="panel">
+            <div class="panel-body">
+              <div class="toolbar">
+                <div class="toolbar-left">
+                  <div style="width:220px;"><input id="pSearch" type="search" placeholder="搜索插件名称 / ID / 作者" /></div>
+                  <div style="width:120px;">
+                    <select id="pStatusFilter">
+                      <option value="all">全部状态</option>
+                      <option value="enabled">已上架</option>
+                      <option value="disabled">已下架</option>
+                    </select>
+                  </div>
+                  <div style="width:120px;">
+                    <select id="pCatFilter">
+                      <option value="all">全部分类</option>
+                      <option value="efficiency">效率工具</option>
+                      <option value="utility">实用组件</option>
+                      <option value="ai">AI 助手</option>
+                      <option value="developer">开发辅助</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="toolbar-right">
+                  <div class="view-switch">
+                    <button type="button" id="viewCardBtn" class="active" onclick="setPluginView('card')">卡片</button>
+                    <button type="button" id="viewTableBtn" onclick="setPluginView('table')">列表</button>
+                  </div>
+                  <button class="btn" onclick="downloadSample()">示例 .zip</button>
+                  <button class="btn btn-primary" onclick="openUploadDrawer()">+ 上传插件 .zip</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="pluginCardContainer" class="plugin-grid"></div>
+
+          <div id="pluginTableContainer" class="panel hidden">
+            <div class="table-wrap">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>插件名称</th>
+                    <th>版本</th>
+                    <th>分类</th>
+                    <th>文件 / 体积</th>
+                    <th>下载次数</th>
+                    <th>状态</th>
+                    <th style="width:170px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="pluginTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- PAGE 3: ANNOUNCEMENTS -->
+        <section id="page-announcements" class="page-view hidden" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">商店顶部轮播公告列表</span>
+              <div style="display:flex;gap:8px;">
+                <button class="btn" onclick="openAnnDrawer(null, 'qq')">新建 QQ 群公告</button>
+                <button class="btn btn-primary" onclick="openAnnDrawer()">+ 新建公告</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th style="width:70px;">权重</th>
+                    <th style="width:86px;">标签</th>
+                    <th>公告标题与说明</th>
+                    <th>点击动作</th>
+                    <th style="width:86px;">展示状态</th>
+                    <th style="width:120px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="annTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- PAGE 4: FEEDBACK -->
+        <section id="page-feedback" class="page-view hidden" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="panel">
+            <div class="panel-head">
+              <div class="toolbar-left">
+                <div style="width:220px;"><input id="fbSearch" type="search" placeholder="搜索反馈内容或联系方式" /></div>
+                <div style="width:116px;">
+                  <select id="fbStatusFilter">
+                    <option value="all">全部状态</option>
+                    <option value="open">待处理</option>
+                    <option value="resolved">已处理</option>
+                  </select>
+                </div>
+                <div style="width:116px;">
+                  <select id="fbCatFilter">
+                    <option value="all">全部分类</option>
+                    <option value="feature">功能建议</option>
+                    <option value="bug">Bug 反馈</option>
+                    <option value="plugin">插件许愿</option>
+                    <option value="other">其他合作</option>
+                  </select>
+                </div>
+              </div>
+              <div class="toolbar-right">
+                <button class="btn" onclick="sendDemoFeedback()">模拟反馈</button>
+                <button class="btn" onclick="exportCsv()">导出 CSV</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th style="width:94px;">分类</th>
+                    <th>反馈内容</th>
+                    <th style="width:150px;">联系方式</th>
+                    <th style="width:110px;">客户端环境</th>
+                    <th style="width:96px;">状态</th>
+                    <th style="width:126px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="fbTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- PAGE 5: SYSTEM CONFIG & WALLPAPER STUDIO -->
+        <section id="page-system" class="page-view hidden" style="display:flex;flex-direction:column;gap:16px;">
+          <div class="panel">
+            <div class="panel-head">
+              <span class="panel-title">壁纸与毛玻璃质感</span>
+              <div style="display:flex;align-items:center;gap:10px;font-size:12px;color:var(--text-2);">
+                <span>背景遮罩浓度</span>
+                <input id="veilSlider" type="range" min="25" max="85" value="56" style="width:120px;height:4px;padding:0;accent-color:var(--text-1);" />
+                <span id="veilValue" class="mono tabular" style="width:32px;">56%</span>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div class="wp-grid">
+                <div class="wp-slot">
+                  <div id="wpPreviewDark" class="wp-preview"></div>
+                  <div class="wp-slot-foot">
+                    <span style="font-size:12.5px;font-weight:500;">深色模式壁纸</span>
+                    <div style="display:flex;gap:6px;">
+                      <button class="btn btn-sm" onclick="triggerWpUpload('dark')">上传替换</button>
+                      <button class="btn btn-sm" onclick="resetWp('dark')">恢复默认</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="wp-slot">
+                  <div id="wpPreviewLight" class="wp-preview"></div>
+                  <div class="wp-slot-foot">
+                    <span style="font-size:12.5px;font-weight:500;">浅色模式壁纸</span>
+                    <div style="display:flex;gap:6px;">
+                      <button class="btn btn-sm" onclick="triggerWpUpload('light')">上传替换</button>
+                      <button class="btn btn-sm" onclick="resetWp('light')">恢复默认</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <input id="wpFileInput" type="file" accept="image/png,image/jpeg,image/webp" class="hidden" />
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><span class="panel-title">服务信息</span></div>
+            <div class="panel-body">
+              <table class="desc-table">
+                <tr><th>商店名称</th><td id="sysStoreName">-</td><th>计划域名</th><td id="sysPublicUrl" class="mono">-</td></tr>
+                <tr><th>当前访问</th><td id="sysOrigin" class="mono">-</td><th>运行状态</th><td><span class="status-dot ok">运行中</span></td></tr>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><span class="panel-title">客户端公开接口清单</span></div>
+            <div class="table-wrap">
+              <table class="admin-table">
+                <thead><tr><th style="width:80px;">方法</th><th>路径</th><th>说明</th><th style="width:100px;">操作</th></tr></thead>
+                <tbody id="sysApiBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= DRAWER: PLUGIN DETAIL ================= -->
+  <div id="detailMask" class="drawer-mask hidden">
+    <div class="drawer">
+      <div class="drawer-head">
+        <strong id="detailTitle" style="font-size:14.5px;">插件详情</strong>
+        <button class="icon-btn" onclick="closeDetail()">✕</button>
+      </div>
+      <div id="detailBody" class="drawer-body"></div>
+      <input id="coverFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="hidden" />
+      <div class="drawer-foot">
+        <button id="detailDeleteBtn" class="btn btn-sm btn-danger">删除插件</button>
+        <div style="display:flex;gap:8px;">
+          <button id="detailDownloadBtn" class="btn btn-sm">下载 .zip</button>
+          <button id="detailUpgradeBtn" class="btn btn-sm btn-primary">上传新版本</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= DRAWER: UPLOAD ZIP ================= -->
+  <div id="uploadMask" class="drawer-mask hidden">
+    <div class="drawer">
+      <div class="drawer-head">
+        <strong id="uploadTitle" style="font-size:14.5px;">上传插件 .zip</strong>
+        <button class="icon-btn" onclick="closeUpload()">✕</button>
+      </div>
+      <div class="drawer-body">
+        <div id="zipDrop" class="dropzone">
+          <div style="font-weight:600;margin-bottom:4px;">点击或拖拽插件 .zip 压缩包到此处</div>
+          <div style="font-size:12px;color:var(--text-3);">大小不超过 10MB，同 ID 自动覆盖升级并保留下载次数</div>
+          <input id="zipInput" type="file" accept=".zip,application/zip" class="hidden" />
+        </div>
+
+        <div id="zipSelected" class="hidden" style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--glass-subtle);display:flex;align-items:center;justify-content:space-between;">
+          <div style="min-width:0;">
+            <div id="zipName" class="mono truncate" style="font-weight:600;"></div>
+            <div id="zipSize" style="font-size:12px;color:var(--text-3);"></div>
+          </div>
+          <button type="button" class="btn-link" onclick="setZip(null)">重选</button>
+        </div>
+
+        <div>
+          <div style="font-weight:600;margin-bottom:6px;font-size:12.5px;">ZIP 目录规范</div>
+          <pre class="mono" style="padding:10px 12px;border-radius:8px;background:var(--glass-input);border:1px solid var(--border);font-size:12px;line-height:1.65;color:var(--text-2);overflow-x:auto;">my-plugin.zip
+├── manifest.json   # 必填：id / name / version / permissions
+├── index.html      # 必填：插件入口
+├── cover.png       # 可选：封面图（png / jpg / webp / svg）
+└── assets/...      # 可选：JS / CSS / 图片等静态文件</pre>
+        </div>
+      </div>
+      <div class="drawer-foot" style="justify-content:flex-end;">
+        <button class="btn btn-sm" onclick="closeUpload()">取消</button>
+        <button id="uploadConfirmBtn" class="btn btn-sm btn-primary" disabled>确认上传</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= DRAWER: ANNOUNCEMENT ================= -->
+  <div id="annMask" class="drawer-mask hidden">
+    <div class="drawer">
+      <div class="drawer-head">
+        <strong id="annDrawerTitle" style="font-size:14.5px;">新建公告</strong>
+        <button class="icon-btn" onclick="closeAnn()">✕</button>
+      </div>
+      <div class="drawer-body">
+        <div class="form-grid-2">
+          <div><label class="field-label" for="annTag">标签</label><input id="annTag" value="QQ群" maxlength="12" /></div>
+          <div><label class="field-label" for="annPriority">排序权重</label><input id="annPriority" type="number" value="90" /></div>
+        </div>
+        <div><label class="field-label" for="annTitle">公告标题</label><input id="annTitle" maxlength="60" placeholder="请输入公告标题" /></div>
+        <div><label class="field-label" for="annSubtitle">补充说明</label><input id="annSubtitle" maxlength="140" placeholder="一句话描述" /></div>
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label" for="annActionType">点击动作</label>
+            <select id="annActionType">
+              <option value="copy">一键复制文本</option>
+              <option value="url">打开外链</option>
+              <option value="plugin">打开/安装插件</option>
+              <option value="none">无动作</option>
+            </select>
+          </div>
+          <div><label class="field-label" for="annActionLabel">按钮文字</label><input id="annActionLabel" maxlength="16" placeholder="复制群号 / 查看" /></div>
+        </div>
+        <div id="annValWrap"><label class="field-label" for="annActionValue">动作目标（群号 / URL / 插件 ID）</label><input id="annActionValue" maxlength="300" /></div>
+        <div>
+          <label class="field-label" for="annAccent">客户端展示色系</label>
+          <select id="annAccent">
+            <option value="rose">酒红</option>
+            <option value="sage">森绿</option>
+            <option value="dusk">靛蓝</option>
+            <option value="amber">琥珀</option>
+          </select>
+        </div>
+      </div>
+      <div class="drawer-foot" style="justify-content:flex-end;">
+        <button class="btn btn-sm" onclick="closeAnn()">取消</button>
+        <button id="saveAnnBtn" class="btn btn-sm btn-primary">保 存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const TOKEN_KEY = 'deskdock_hub_admin_token';
+    const THEME_KEY = 'deskdock_hub_admin_theme';
+    const VEIL_KEY = 'deskdock_hub_admin_veil';
+    const ICON_MOON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+    const ICON_SUN = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
+    const PAGE_TITLES = { workbench: '工作台', plugins: '插件管理', announcements: '公告管理', feedback: '意见反馈', system: '系统配置' };
+    const CAT_MAP = { efficiency: '效率工具', utility: '实用组件', ai: 'AI 助手', developer: '开发辅助' };
+    const FB_CAT_MAP = { feature: '功能建议', bug: 'Bug 反馈', plugin: '插件许愿', other: '其他合作' };
+    const PERM_MAP = { storage: '本地存储', clipboard: '剪贴板', notify: '桌面通知', network: '外网请求' };
+
+    let token = localStorage.getItem(TOKEN_KEY) || '';
+    let state = { storeName: 'DeskDock 官方模块商店', publicUrl: 'https://deskdock.sixuw.cn', startedAt: Date.now(), plugins: [], announcements: [], feedback: [] };
+    let pluginViewMode = 'card';
+    let detailId = null;
+    let selectedZip = null;
+    let editingAnnId = null;
+    let wpRev = Date.now();
+    let pendingWpTheme = 'dark';
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    function syncWallpaperVisuals() {
+      const theme = document.documentElement.getAttribute('data-theme') || 'dark';
+      $('wallpaperLayer').style.backgroundImage = `url('/assets/wallpaper-${theme}?v=${wpRev}')`;
+      if ($('wpPreviewDark')) $('wpPreviewDark').style.backgroundImage = `url('/assets/wallpaper-dark?v=${wpRev}')`;
+      if ($('wpPreviewLight')) $('wpPreviewLight').style.backgroundImage = `url('/assets/wallpaper-light?v=${wpRev}')`;
+    }
+
+    function applyVeil(pct) {
+      const clamped = Math.min(85, Math.max(25, Number(pct) || 56));
+      document.documentElement.style.setProperty('--veil-alpha', String(clamped / 100));
+      localStorage.setItem(VEIL_KEY, String(clamped));
+      if ($('veilSlider')) $('veilSlider').value = String(clamped);
+      if ($('veilValue')) $('veilValue').textContent = `${clamped}%`;
+    }
+
+    function applyTheme(theme) {
+      const next = theme === 'light' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      localStorage.setItem(THEME_KEY, next);
+      const btn = $('themeToggleBtn');
+      if (btn) {
+        btn.innerHTML = next === 'dark' ? ICON_SUN : ICON_MOON;
+        btn.title = next === 'dark' ? '切换浅色模式' : '切换深色模式';
+      }
+      const loginBtn = $('loginThemeBtn');
+      if (loginBtn) loginBtn.textContent = next === 'dark' ? '切换浅色模式' : '切换深色模式';
+      syncWallpaperVisuals();
+    }
+
+    window.toggleTheme = () => {
+      const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+      applyTheme(cur === 'dark' ? 'light' : 'dark');
+    };
+    applyTheme(localStorage.getItem(THEME_KEY) || 'dark');
+    applyVeil(localStorage.getItem(VEIL_KEY) || 56);
+
+    function fmtBytes(n) {
+      const b = Number(n || 0);
+      if (b >= 1048576) return `${(b / 1048576).toFixed(2)} MB`;
+      if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
+      return `${b} B`;
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return '-';
+      const d = new Date(iso);
+      const pad = (x) => String(x).padStart(2, '0');
+      return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function toast(msg, isErr = false) {
+      const el = $('toast');
+      el.textContent = msg;
+      el.className = isErr ? 'toast err' : 'toast';
+      el.style.display = 'block';
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => { el.style.display = 'none'; }, 2400);
+    }
+
+    window.copyText = async (text, label = '内容') => {
+      try { await navigator.clipboard.writeText(text); toast(`已复制${label}`); }
+      catch { toast('复制失败', true); }
+    };
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        ...opts,
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token, ...(opts.headers || {}) },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function loadOverview() {
+      state = await api('/api/admin/overview');
+      $('loginStage').classList.add('hidden');
+      $('adminShell').classList.remove('hidden');
+      $('siderDomain').textContent = (state.publicUrl || '').replace(/^https?:\/\//, '');
+      renderAll();
+    }
+
+    window.goPage = (page) => {
+      document.querySelectorAll('.menu-item').forEach((b) => b.classList.toggle('active', b.dataset.page === page));
+      document.querySelectorAll('.page-view').forEach((v) => v.classList.toggle('hidden', v.id !== `page-${page}`));
+      $('crumbText').textContent = PAGE_TITLES[page] || page;
+    };
+
+    window.setPluginView = (mode) => {
+      pluginViewMode = mode;
+      $('viewCardBtn').classList.toggle('active', mode === 'card');
+      $('viewTableBtn').classList.toggle('active', mode === 'table');
+      $('pluginCardContainer').classList.toggle('hidden', mode !== 'card');
+      $('pluginTableContainer').classList.toggle('hidden', mode !== 'table');
+    };
+
+    function coverHtml(p) {
+      if (p.coverUrl) return `<img src="${esc(p.coverUrl)}" alt="${esc(p.name)}" loading="lazy" />`;
+      return `<div class="card-cover-placeholder">${esc((p.name || p.id || '?').slice(0, 1))}</div>`;
+    }
+
+    function renderAll() {
+      const onlinePlugins = state.plugins.filter((p) => p.enabled !== false);
+      const activeAnn = state.announcements.filter((a) => a.enabled !== false);
+      const openFb = state.feedback.filter((f) => f.status !== 'resolved');
+      const totalDl = state.plugins.reduce((s, p) => s + Number(p.downloads || 0), 0);
+
+      $('stPlugins').textContent = onlinePlugins.length;
+      $('stPluginsSub').textContent = `共 ${state.plugins.length} 款，下架 ${state.plugins.length - onlinePlugins.length} 款`;
+      $('stDownloads').textContent = totalDl.toLocaleString();
+      $('stAnn').textContent = activeAnn.length;
+      $('stAnnSub').textContent = `共 ${state.announcements.length} 条配置`;
+      $('stFb').textContent = openFb.length;
+      $('stFbSub').textContent = `累计 ${state.feedback.length} 条反馈`;
+
+      const badge = $('fbMenuBadge');
+      badge.textContent = openFb.length;
+      badge.classList.toggle('hidden', openFb.length === 0);
+
+      $('wbFbTable').innerHTML = openFb.slice(0, 5).map((f) => `
+        <tr>
+          <td><span class="tag">${esc(FB_CAT_MAP[f.category] || f.category)}</span></td>
+          <td style="max-width:280px;"><div class="truncate">${esc(f.content)}</div></td>
+          <td style="color:var(--text-3);white-space:nowrap;">${fmtTime(f.createdAt)}</td>
+          <td><button class="btn-link" onclick="toggleFb('${f.id}','resolved')">标为已处理</button></td>
+        </tr>`).join('') || `<tr><td colspan="4" class="empty-cell">暂无待处理反馈</td></tr>`;
+
+      $('wbPluginTable').innerHTML = state.plugins.slice(0, 6).map((p) => `
+        <tr style="cursor:pointer;" onclick="openDetail('${p.id}')">
+          <td><strong>${esc(p.name)}</strong></td>
+          <td class="mono">v${esc(p.version)}</td>
+          <td class="tabular">${p.downloads || 0}</td>
+          <td><span class="status-dot ${p.enabled !== false ? 'ok' : ''}">${p.enabled !== false ? '已上架' : '已下架'}</span></td>
+        </tr>`).join('') || `<tr><td colspan="4" class="empty-cell">暂无插件</td></tr>`;
+
+      renderPlugins();
+      renderAnnouncements();
+      renderFeedback();
+      renderSystem();
+    }
+
+    function renderPlugins() {
+      const q = ($('pSearch').value || '').trim().toLowerCase();
+      const st = $('pStatusFilter').value;
+      const cat = $('pCatFilter').value;
+      const list = state.plugins.filter((p) => {
+        if (st === 'enabled' && p.enabled === false) return false;
+        if (st === 'disabled' && p.enabled !== false) return false;
+        if (cat !== 'all' && p.category !== cat) return false;
+        if (q && !`${p.name} ${p.id} ${p.author} ${p.description}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      $('pluginCardContainer').innerHTML = list.length ? list.map((p) => {
+        const on = p.enabled !== false;
+        return `
+          <div class="plugin-card ${on ? '' : 'offline'}">
+            <div class="card-cover" onclick="openDetail('${p.id}')">${coverHtml(p)}</div>
+            <div class="card-body" onclick="openDetail('${p.id}')">
+              <div class="card-title-row">
+                <span class="card-name truncate">${esc(p.name)}</span>
+                <span class="status-dot ${on ? 'ok' : ''}">${on ? '已上架' : '已下架'}</span>
+              </div>
+              <div class="card-desc">${esc(p.description || '暂无简介')}</div>
+              <div class="card-meta">
+                <span class="mono">v${esc(p.version)} · ${fmtBytes(p.sizeBytes)}</span>
+                <span class="tabular">下载 ${p.downloads || 0} 次</span>
+              </div>
+            </div>
+            <div class="card-actions">
+              <button type="button" onclick="openDetail('${p.id}')">详情</button>
+              <button type="button" onclick="openUploadDrawer('${p.id}')">升级</button>
+              <button type="button" onclick="togglePlugin('${p.id}', ${!on})">${on ? '下架' : '上架'}</button>
+            </div>
+          </div>`;
+      }).join('') : `<div class="panel empty-cell" style="grid-column:1/-1;">暂无匹配的插件</div>`;
+
+      $('pluginTableBody').innerHTML = list.length ? list.map((p) => {
+        const on = p.enabled !== false;
+        return `
+          <tr>
+            <td>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <div style="width:44px;height:26px;border-radius:5px;overflow:hidden;border:1px solid var(--border);flex-shrink:0;background:var(--media-grad);">${coverHtml(p)}</div>
+                <div>
+                  <div style="font-weight:600;">${esc(p.name)}</div>
+                  <div class="mono" style="font-size:11px;color:var(--text-3);">${esc(p.id)}</div>
+                </div>
+              </div>
+            </td>
+            <td class="mono">v${esc(p.version)}</td>
+            <td><span class="tag">${esc(CAT_MAP[p.category] || p.category)}</span></td>
+            <td class="mono">${p.fileCount || 0} 文件 / ${fmtBytes(p.sizeBytes)}</td>
+            <td class="tabular">${p.downloads || 0}</td>
+            <td><span class="status-dot ${on ? 'ok' : ''}">${on ? '已上架' : '已下架'}</span></td>
+            <td>
+              <button class="btn-link" onclick="openDetail('${p.id}')">详情</button>
+              <button class="btn-link" onclick="togglePlugin('${p.id}', ${!on})">${on ? '下架' : '上架'}</button>
+              <button class="btn-link danger" onclick="deletePlugin('${p.id}')">删除</button>
+            </td>
+          </tr>`;
+      }).join('') : `<tr><td colspan="7" class="empty-cell">暂无匹配的插件</td></tr>`;
+
+      if (detailId) {
+        const cur = state.plugins.find((x) => x.id === detailId);
+        if (cur) renderDetail(cur);
+        else closeDetail();
+      }
+    }
+
+    function renderDetail(p) {
+      const on = p.enabled !== false;
+      const entries = Array.isArray(p.fileEntries) && p.fileEntries.length
+        ? p.fileEntries
+        : (Array.isArray(p.files) ? p.files.map((f) => ({ path: f, size: null })) : []);
+      const perms = Array.isArray(p.permissions) && p.permissions.length
+        ? p.permissions.map((k) => `<span class="tag">${esc(PERM_MAP[k] || k)}</span>`).join(' ')
+        : '<span style="color:var(--text-3);">无特殊权限</span>';
+
+      $('detailTitle').textContent = `${p.name}（v${p.version}）`;
+      $('detailBody').innerHTML = `
+        <div class="detail-cover">
+          ${coverHtml(p)}
+          <div class="cover-bar">
+            <button type="button" class="btn btn-sm" onclick="$('coverFileInput').click()">更换封面图</button>
+            ${p.coverUrl ? `<button type="button" class="btn btn-sm" onclick="removeCover('${p.id}')">移除</button>` : ''}
+          </div>
+        </div>
+
+        <table class="desc-table">
+          <tr><th>插件 ID</th><td class="mono">${esc(p.id)}</td></tr>
+          <tr><th>版本 / 作者</th><td>v${esc(p.version)} · ${esc(p.author || '官方')}</td></tr>
+          <tr><th>上架状态</th><td><div style="display:flex;align-items:center;gap:10px;"><button type="button" class="switch ${on ? 'on' : ''}" onclick="togglePlugin('${p.id}', ${!on})"></button><span class="status-dot ${on ? 'ok' : ''}">${on ? '已上架' : '已下架'}</span></div></td></tr>
+          <tr><th>分发统计</th><td>下载 ${p.downloads || 0} 次 · ZIP ${fmtBytes(p.sizeBytes)} · 更新于 ${fmtTime(p.updatedAt)}</td></tr>
+          <tr><th>简介</th><td>${esc(p.description || '暂无简介')}</td></tr>
+          <tr><th>声明权限</th><td>${perms}</td></tr>
+          <tr><th>SHA-256</th><td><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><span class="mono truncate" style="max-width:270px;">${esc(p.sha256 || '-')}</span><button type="button" class="btn-link" onclick="copyText('${esc(p.sha256 || '')}', 'SHA-256')">复制</button></div></td></tr>
+        </table>
+
+        <div>
+          <div style="font-weight:600;margin-bottom:8px;font-size:12.5px;">包内文件清单（共 ${entries.length} 个 · 只读）</div>
+          <div style="border:1px solid var(--border);border-radius:10px;overflow:hidden;">
+            <table class="admin-table">
+              <thead><tr><th>路径</th><th style="width:90px;text-align:right;">大小</th></tr></thead>
+              <tbody>
+                ${entries.map((e) => `<tr><td class="mono">${esc(e.path)}</td><td class="mono tabular" style="text-align:right;color:var(--text-3);">${e.size != null ? fmtBytes(e.size) : '-'}</td></tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+
+      $('detailDownloadBtn').onclick = () => downloadPlugin(p.id, p.version);
+      $('detailUpgradeBtn').onclick = () => openUploadDrawer(p.id);
+      $('detailDeleteBtn').onclick = () => deletePlugin(p.id);
+    }
+
+    function renderAnnouncements() {
+      const actMap = { copy: '复制', url: '外链', plugin: '插件', none: '无' };
+      $('annTableBody').innerHTML = state.announcements.length ? state.announcements.map((a) => `
+        <tr>
+          <td class="tabular">${a.priority ?? 0}</td>
+          <td><span class="tag accent">${esc(a.tag || '公告')}</span></td>
+          <td>
+            <div style="font-weight:600;">${esc(a.title)}</div>
+            ${a.subtitle ? `<div style="font-size:12px;color:var(--text-3);margin-top:2px;">${esc(a.subtitle)}</div>` : ''}
+          </td>
+          <td style="max-width:220px;"><div class="mono truncate" style="font-size:12px;color:var(--text-2);">${actMap[a.actionType] || a.actionType}${a.actionValue ? `: ${esc(a.actionValue)}` : ''}</div></td>
+          <td><button type="button" class="switch ${a.enabled !== false ? 'on' : ''}" onclick="toggleAnn('${a.id}')"></button></td>
+          <td>
+            <button class="btn-link" onclick="openAnnDrawer('${a.id}')">编辑</button>
+            <button class="btn-link danger" onclick="deleteAnn('${a.id}')">删除</button>
+          </td>
+        </tr>`).join('') : `<tr><td colspan="6" class="empty-cell">暂无公告</td></tr>`;
+    }
+
+    function renderFeedback() {
+      const q = ($('fbSearch').value || '').trim().toLowerCase();
+      const st = $('fbStatusFilter').value;
+      const cat = $('fbCatFilter').value;
+      const list = state.feedback.filter((f) => {
+        if (st === 'open' && f.status === 'resolved') return false;
+        if (st === 'resolved' && f.status !== 'resolved') return false;
+        if (cat !== 'all' && f.category !== cat) return false;
+        if (q && !`${f.content} ${f.contact} ${f.appVersion}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      $('fbTableBody').innerHTML = list.length ? list.map((f) => {
+        const done = f.status === 'resolved';
+        return `
+          <tr>
+            <td><span class="tag">${esc(FB_CAT_MAP[f.category] || f.category)}</span></td>
+            <td style="max-width:360px;">
+              <div style="white-space:pre-wrap;word-break:break-word;">${esc(f.content)}</div>
+              <div style="font-size:11.5px;color:var(--text-3);margin-top:4px;">${fmtTime(f.createdAt)}</div>
+            </td>
+            <td>
+              <div class="truncate" style="max-width:140px;">${esc(f.contact || '-')}</div>
+              ${f.contact ? `<button class="btn-link" style="padding:0;font-size:11.5px;" onclick="copyText('${esc(f.contact).replace(/'/g, "\\'")}', '联系方式')">复制</button>` : ''}
+            </td>
+            <td class="mono" style="font-size:11.5px;color:var(--text-2);">${esc(f.appVersion || '-')}<br/>${esc(f.platform || '-')}</td>
+            <td><span class="status-dot ${done ? 'ok' : 'warn'}">${done ? '已处理' : '待处理'}</span></td>
+            <td>
+              <button class="btn-link" onclick="toggleFb('${f.id}', '${done ? 'open' : 'resolved'}')">${done ? '重开' : '已处理'}</button>
+              <button class="btn-link danger" onclick="deleteFb('${f.id}')">删除</button>
+            </td>
+          </tr>`;
+      }).join('') : `<tr><td colspan="6" class="empty-cell">暂无反馈记录</td></tr>`;
+    }
+
+    function renderSystem() {
+      const prod = state.publicUrl || 'https://deskdock.sixuw.cn';
+      $('sysStoreName').textContent = state.storeName || '-';
+      $('sysPublicUrl').textContent = prod;
+      $('sysOrigin').textContent = location.origin;
+      syncWallpaperVisuals();
+      const apis = [
+        ['GET', '/health', '健康检查'],
+        ['GET', '/api/modules', '获取商店插件目录与顶部轮播公告'],
+        ['GET', '/api/modules/:id/package', '客户端下载插件 .zip 与 SHA-256'],
+        ['GET', '/api/modules/:id/cover', '插件封面图'],
+        ['POST', '/api/feedback', '提交用户意见反馈'],
+      ];
+      $('sysApiBody').innerHTML = apis.map(([m, p, d]) => `
+        <tr>
+          <td><span class="tag accent mono">${m}</span></td>
+          <td class="mono">${p}</td>
+          <td style="color:var(--text-2);">${d}</td>
+          <td><button class="btn-link" onclick="copyText('${prod}${p}', '接口地址')">复制地址</button></td>
+        </tr>`).join('');
+    }
+
+    /* ================= ACTIONS ================= */
+    window.triggerWpUpload = (targetTheme) => {
+      pendingWpTheme = targetTheme;
+      $('wpFileInput').click();
+    };
+
+    window.resetWp = async (targetTheme) => {
+      try {
+        await api(`/api/admin/wallpaper/${targetTheme}`, { method: 'DELETE' });
+        wpRev = Date.now();
+        syncWallpaperVisuals();
+        toast('已恢复内置壁纸');
+      } catch (e) { toast(e.message, true); }
+    };
+
+    window.openDetail = (id) => {
+      const p = state.plugins.find((x) => x.id === id);
+      if (!p) return;
+      detailId = id;
+      renderDetail(p);
+      $('detailMask').classList.remove('hidden');
+    };
+    window.closeDetail = () => { detailId = null; $('detailMask').classList.add('hidden'); };
+
+    window.setZip = (file) => {
+      if (!file) {
+        selectedZip = null;
+        $('zipSelected').classList.add('hidden');
+        $('uploadConfirmBtn').disabled = true;
+        return;
+      }
+      if (!file.name.toLowerCase().endsWith('.zip')) { toast('仅支持 .zip 文件', true); return; }
+      if (file.size > 10 * 1024 * 1024) { toast('文件超过 10MB 限制', true); return; }
+      selectedZip = file;
+      $('zipName').textContent = file.name;
+      $('zipSize').textContent = fmtBytes(file.size);
+      $('zipSelected').classList.remove('hidden');
+      $('uploadConfirmBtn').disabled = false;
+    };
+
+    window.openUploadDrawer = (upgradeId = null) => {
+      setZip(null);
+      $('uploadTitle').textContent = upgradeId ? `升级插件（${upgradeId}）` : '上传插件 .zip';
+      $('uploadMask').classList.remove('hidden');
+    };
+    window.closeUpload = () => $('uploadMask').classList.add('hidden');
+
+    async function dlAuthed(url, filename) {
+      try {
+        const res = await fetch(url, { headers: { 'X-Admin-Token': token } });
+        if (!res.ok) throw new Error('下载失败');
+        const blob = await res.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      } catch (e) { toast(e.message, true); }
+    }
+    window.downloadSample = () => dlAuthed('/api/admin/plugins/sample-template', 'pomodoro-lite-template.zip');
+    window.downloadPlugin = (id, v) => dlAuthed(`/api/admin/plugins/${id}/download`, `${id}-${v || 'latest'}.zip`);
+
+    window.removeCover = async (id) => {
+      try {
+        const data = await api(`/api/admin/plugins/${id}/cover`, { method: 'DELETE' });
+        state.plugins = data.plugins;
+        renderAll();
+        toast('封面图已移除');
+      } catch (e) { toast(e.message, true); }
+    };
+
+    window.togglePlugin = async (id, enabled) => {
+      try {
+        const data = await api(`/api/admin/plugins/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
+        state.plugins = data.plugins;
+        renderAll();
+        toast(enabled ? '已上架' : '已下架');
+      } catch (e) { toast(e.message, true); }
+    };
+
+    window.deletePlugin = async (id) => {
+      if (!confirm(`确认删除插件「${id}」？`)) return;
+      try {
+        const data = await api(`/api/admin/plugins/${id}`, { method: 'DELETE' });
+        state.plugins = data.plugins;
+        if (detailId === id) closeDetail();
+        renderAll();
+        toast('已删除');
+      } catch (e) { toast(e.message, true); }
+    };
+
+    window.openAnnDrawer = (id = null, preset = null) => {
+      editingAnnId = id;
+      if (id) {
+        const a = state.announcements.find((x) => x.id === id);
+        if (!a) return;
+        $('annDrawerTitle').textContent = '编辑公告';
+        $('annTag').value = a.tag || '公告';
+        $('annTitle').value = a.title || '';
+        $('annSubtitle').value = a.subtitle || '';
+        $('annActionType').value = a.actionType || 'none';
+        $('annActionValue').value = a.actionValue || '';
+        $('annActionLabel').value = a.actionLabel || '';
+        $('annPriority').value = String(a.priority ?? 50);
+        $('annAccent').value = a.accent || 'rose';
+      } else if (preset === 'qq') {
+        $('annDrawerTitle').textContent = '新建 QQ 群公告';
+        $('annTag').value = 'QQ群';
+        $('annTitle').value = '欢迎加入 DeskDock 交流群';
+        $('annSubtitle').value = '催更、提需求、插件许愿直达作者，点击复制群号';
+        $('annActionType').value = 'copy';
+        $('annActionValue').value = '123456789';
+        $('annActionLabel').value = '复制群号';
+        $('annPriority').value = '100';
+        $('annAccent').value = 'rose';
+      } else {
+        $('annDrawerTitle').textContent = '新建公告';
+        $('annTag').value = '公告';
+        $('annTitle').value = '';
+        $('annSubtitle').value = '';
+        $('annActionType').value = 'url';
+        $('annActionValue').value = '';
+        $('annActionLabel').value = '';
+        $('annPriority').value = '80';
+        $('annAccent').value = 'sage';
+      }
+      $('annValWrap').classList.toggle('hidden', $('annActionType').value === 'none');
+      $('annMask').classList.remove('hidden');
+    };
+    window.closeAnn = () => $('annMask').classList.add('hidden');
+
+    window.toggleAnn = async (id) => {
+      const a = state.announcements.find((x) => x.id === id);
+      if (!a) return;
+      try {
+        const data = await api(`/api/admin/announcements/${id}`, { method: 'PUT', body: JSON.stringify({ ...a, enabled: a.enabled === false }) });
+        state.announcements = data.announcements;
+        renderAll();
+        toast('状态已更新');
+      } catch (e) { toast(e.message, true); }
+    };
+
+    window.deleteAnn = async (id) => {
+      if (!confirm('确认删除该条公告？')) return;
+      try {
+        const data = await api(`/api/admin/announcements/${id}`, { method: 'DELETE' });
+        state.announcements = data.announcements;
+        renderAll();
+        toast('已删除');
+      } catch (e) { toast(e.message, true); }
+    };
+
+    window.toggleFb = async (id, status) => {
+      try {
+        const data = await api(`/api/admin/feedback/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+        state.feedback = data.feedback;
+        renderAll();
+        toast('已更新状态');
+      } catch (e) { toast(e.message, true); }
+    };
+
+    window.deleteFb = async (id) => {
+      if (!confirm('确认删除该条反馈？')) return;
+      try {
+        const data = await api(`/api/admin/feedback/${id}`, { method: 'DELETE' });
+        state.feedback = data.feedback;
+        renderAll();
+        toast('已删除');
+      } catch (e) { toast(e.message, true); }
+    };
+
+    window.sendDemoFeedback = async () => {
+      try {
+        const res = await fetch('/api/feedback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ category: 'plugin', content: '希望商店增加一个轻量的桌面日程倒计时小组件。', contact: 'QQ: 88886666', appVersion: '0.2.1', platform: 'windows' }),
+        });
+        if (!res.ok) throw new Error('提交失败');
+        await loadOverview();
+        toast('已新增测试反馈');
+      } catch (e) { toast(e.message, true); }
+    };
+
+    window.exportCsv = () => {
+      if (!state.feedback.length) { toast('暂无可导出数据', true); return; }
+      const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = ['时间,分类,状态,内容,联系方式,版本,系统', ...state.feedback.map((f) => [
+        new Date(f.createdAt).toLocaleString(), f.category, f.status, f.content, f.contact, f.appVersion, f.platform,
+      ].map(q).join(','))];
+      const blob = new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `deskdock-feedback-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+
+    /* ================= BINDINGS ================= */
+    if (['localhost', '127.0.0.1', '::1'].includes(location.hostname)) {
+      $('fillLocalBtn').classList.remove('hidden');
+      $('fillLocalBtn').addEventListener('click', () => { $('tokenInput').value = 'deskdock-admin-2026'; $('tokenInput').focus(); });
+    }
+    $('togglePwBtn').addEventListener('click', () => { const i = $('tokenInput'); i.type = i.type === 'password' ? 'text' : 'password'; });
+
+    $('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      token = $('tokenInput').value.trim();
+      $('loginBtn').disabled = true;
+      try {
+        await loadOverview();
+        localStorage.setItem(TOKEN_KEY, token);
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        $('loginBtn').disabled = false;
+      }
+    });
+
+    $('collapseBtn').addEventListener('click', () => $('sider').classList.toggle('collapsed'));
+    $('refreshBtn').addEventListener('click', () => loadOverview().then(() => toast('已刷新')).catch((e) => toast(e.message, true)));
+    $('logoutBtn').addEventListener('click', () => { localStorage.removeItem(TOKEN_KEY); token = ''; location.reload(); });
+    document.querySelectorAll('.menu-item').forEach((b) => b.addEventListener('click', () => goPage(b.dataset.page)));
+
+    $('veilSlider').addEventListener('input', (e) => applyVeil(e.target.value));
+    $('wpFileInput').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      if (!f) return;
+      if (f.size > 8 * 1024 * 1024) { toast('壁纸不能超过 8MB', true); return; }
+      try {
+        const res = await fetch(`/api/admin/wallpaper/${pendingWpTheme}`, {
+          method: 'POST',
+          headers: { 'Content-Type': f.type || 'image/png', 'X-Admin-Token': token },
+          body: f,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || '上传失败');
+        wpRev = Date.now();
+        syncWallpaperVisuals();
+        toast('壁纸已更新');
+      } catch (err) { toast(err.message, true); }
+    });
+
+    ['pSearch', 'pStatusFilter', 'pCatFilter'].forEach((id) => {
+      $(id).addEventListener('input', renderPlugins);
+      $(id).addEventListener('change', renderPlugins);
+    });
+    ['fbSearch', 'fbStatusFilter', 'fbCatFilter'].forEach((id) => {
+      $(id).addEventListener('input', renderFeedback);
+      $(id).addEventListener('change', renderFeedback);
+    });
+
+    $('coverFileInput').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      if (!f || !detailId) return;
+      if (f.size > 2 * 1024 * 1024) { toast('图片不能超过 2MB', true); return; }
+      try {
+        const res = await fetch(`/api/admin/plugins/${detailId}/cover`, { method: 'POST', headers: { 'Content-Type': f.type || 'image/png', 'X-Admin-Token': token }, body: f });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || '上传失败');
+        state.plugins = data.plugins;
+        renderAll();
+        toast('封面图已更新');
+      } catch (err) { toast(err.message, true); }
+    });
+
+    const dz = $('zipDrop');
+    dz.addEventListener('click', () => $('zipInput').click());
+    $('zipInput').addEventListener('change', (e) => { if (e.target.files?.[0]) setZip(e.target.files[0]); e.target.value = ''; });
+    dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+    dz.addEventListener('drop', (e) => { e.preventDefault(); dz.classList.remove('dragover'); if (e.dataTransfer?.files?.[0]) setZip(e.dataTransfer.files[0]); });
+
+    $('uploadConfirmBtn').addEventListener('click', async () => {
+      if (!selectedZip) return;
+      $('uploadConfirmBtn').disabled = true;
+      try {
+        const res = await fetch('/api/admin/plugins/upload', { method: 'POST', headers: { 'Content-Type': 'application/zip', 'X-Admin-Token': token }, body: selectedZip });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || '上传失败');
+        state.plugins = data.plugins;
+        closeUpload();
+        renderAll();
+        toast(`已上传 ${data.uploaded?.name || ''}`);
+      } catch (err) { toast(err.message, true); }
+      finally { $('uploadConfirmBtn').disabled = !selectedZip; }
+    });
+
+    $('annActionType').addEventListener('change', () => $('annValWrap').classList.toggle('hidden', $('annActionType').value === 'none'));
+    $('saveAnnBtn').addEventListener('click', async () => {
+      try {
+        const body = JSON.stringify({
+          tag: $('annTag').value, title: $('annTitle').value, subtitle: $('annSubtitle').value,
+          actionType: $('annActionType').value, actionValue: $('annActionValue').value,
+          actionLabel: $('annActionLabel').value, accent: $('annAccent').value,
+          priority: Number($('annPriority').value || 50), enabled: true,
+        });
+        const data = editingAnnId
+          ? await api(`/api/admin/announcements/${editingAnnId}`, { method: 'PUT', body })
+          : await api('/api/admin/announcements', { method: 'POST', body });
+        state.announcements = data.announcements;
+        closeAnn();
+        renderAll();
+        toast('公告已保存');
+      } catch (err) { toast(err.message, true); }
+    });
+
+    ['detailMask', 'uploadMask', 'annMask'].forEach((id) => {
+      $(id).addEventListener('mousedown', (e) => { if (e.target === $(id)) $(id).classList.add('hidden'); });
+    });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeDetail(); closeUpload(); closeAnn(); } });
+
+    setTimeout(() => { if (!$('loginStage').classList.contains('hidden') && !token) $('tokenInput').value = ''; }, 120);
+    fetch('/health').then((r) => r.json()).then((d) => { if (d?.publicUrl) $('loginDomain').textContent = d.publicUrl.replace(/^https?:\/\//, ''); }).catch(() => {});
+
+    if (token) { loadOverview().catch(() => { localStorage.removeItem(TOKEN_KEY); token = ''; }); }
+  </script>
+</body>
+</html>
