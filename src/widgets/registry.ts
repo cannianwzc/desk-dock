@@ -8,15 +8,21 @@ import {
   toPluginTabId,
 } from '@/types/plugin';
 import {
+  fromDesktopBoxWidgetId,
   fromPluginWidgetId,
+  isDesktopBoxWidgetId,
   isPluginWidgetId,
+  toDesktopBoxWidgetId,
   toPluginWidgetId,
   type WidgetComponentProps,
   type WidgetDefinition,
   type WidgetId,
 } from '@/types/widget';
+import { DEFAULT_VIRTUAL_BOXES, DESKTOP_ORGANIZER_MODULE_ID } from '@/utils/desktopOrganizer';
 import { ClipboardWidget } from './ClipboardWidget';
 import { ClockWidget } from './ClockWidget';
+import { resolveDesktopBoxIcon } from './desktopBoxIcons';
+import { DesktopBoxWidgetBody } from './DesktopBoxWidget';
 import { FilesWidget } from './FilesWidget';
 import { LauncherWidget } from './LauncherWidget';
 import { NotesWidget } from './NotesWidget';
@@ -345,7 +351,10 @@ export const WIDGET_REGISTRY: readonly WidgetDefinition[] = [
 const VALID_BUILTIN_WIDGET_IDS = new Set<string>(WIDGET_REGISTRY.map((w) => w.id));
 
 export function isValidWidgetId(raw: string | null | undefined): raw is WidgetId {
-  return typeof raw === 'string' && (VALID_BUILTIN_WIDGET_IDS.has(raw) || isPluginWidgetId(raw));
+  return (
+    typeof raw === 'string' &&
+    (VALID_BUILTIN_WIDGET_IDS.has(raw) || isDesktopBoxWidgetId(raw) || isPluginWidgetId(raw))
+  );
 }
 
 export function getWidgetById(id: WidgetId): WidgetDefinition | undefined {
@@ -357,6 +366,42 @@ export function getWidgetByModuleId(moduleId: string): WidgetDefinition | undefi
 }
 
 const pluginComponentCache = new Map<string, ComponentType<WidgetComponentProps>>();
+const desktopBoxComponentCache = new Map<string, ComponentType<WidgetComponentProps>>();
+
+function getDesktopBoxWidgetComponent(boxId: string): ComponentType<WidgetComponentProps> {
+  const existing = desktopBoxComponentCache.get(boxId);
+  if (existing) {
+    return existing;
+  }
+  const BoundDesktopBoxWidget = memo(function BoundDesktopBoxWidget(props: WidgetComponentProps) {
+    return createElement(DesktopBoxWidgetBody, { ...props, boxId });
+  });
+  BoundDesktopBoxWidget.displayName = `DesktopBoxWidget(${boxId})`;
+  desktopBoxComponentCache.set(boxId, BoundDesktopBoxWidget);
+  return BoundDesktopBoxWidget;
+}
+
+export function createDesktopBoxWidgetDefinition(box: {
+  id: string;
+  name?: string;
+  iconKey?: Parameters<typeof resolveDesktopBoxIcon>[0];
+  accentGradient?: string;
+}): WidgetDefinition {
+  const builtin = DEFAULT_VIRTUAL_BOXES.find((b) => b.id === box.id);
+  const name = box.name ?? builtin?.name ?? box.id;
+  const iconKey = box.iconKey ?? builtin?.iconKey ?? 'tag';
+  const accentGradient = box.accentGradient ?? builtin?.accentGradient ?? 'var(--icon-dusk)';
+  return {
+    id: toDesktopBoxWidgetId(box.id),
+    name,
+    description: '桌面无损虚拟收纳盒子（不移动原文件）',
+    defaultSize: 'full',
+    targetModuleId: DESKTOP_ORGANIZER_MODULE_ID,
+    accentGradient,
+    icon: resolveDesktopBoxIcon(iconKey),
+    component: getDesktopBoxWidgetComponent(box.id),
+  };
+}
 
 function getPluginWidgetComponent(pluginId: string): ComponentType<WidgetComponentProps> {
   const existing = pluginComponentCache.get(pluginId);
@@ -402,6 +447,10 @@ export function resolveWidgetDefinition(
   const builtin = getWidgetById(id);
   if (builtin) {
     return builtin;
+  }
+  const boxId = fromDesktopBoxWidgetId(id);
+  if (boxId) {
+    return createDesktopBoxWidgetDefinition({ id: boxId });
   }
   const pluginId = fromPluginWidgetId(id);
   if (!pluginId) {

@@ -1,5 +1,6 @@
 import type { DockModuleDefinition } from '@/types/module';
 import { clipboardHistoryModule } from './clipboard-history';
+import { desktopOrganizerModule } from './desktop-organizer';
 import { fileShelfModule } from './file-shelf';
 import { homeModule } from './home';
 import { quickLauncherModule } from './quick-launcher';
@@ -50,6 +51,7 @@ function assertValidRegistry(modules: readonly DockModuleDefinition[]): void {
  */
 export const REGISTERED_MODULES: readonly DockModuleDefinition[] = [
   homeModule,
+  desktopOrganizerModule,
   fileShelfModule,
   clipboardHistoryModule,
   quickNotesModule,

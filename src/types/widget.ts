@@ -7,13 +7,32 @@ import type { SettingSectionSchema, SettingValuesMap } from './settings';
 
 export type BuiltinWidgetId = 'clock' | 'todos' | 'notes' | 'launcher' | 'clipboard' | 'files';
 
+export type DesktopBoxWidgetId = `box:${string}`;
+
 export type PluginWidgetId = `plugin:${string}`;
 
-export type WidgetId = BuiltinWidgetId | PluginWidgetId;
+export type WidgetId = BuiltinWidgetId | DesktopBoxWidgetId | PluginWidgetId;
 
+export const BOX_WIDGET_PREFIX = 'box:';
 export const PLUGIN_WIDGET_PREFIX = 'plugin:';
 
+const BOX_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const PLUGIN_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,27}$/;
+
+export function isDesktopBoxWidgetId(id: string | null | undefined): id is DesktopBoxWidgetId {
+  if (typeof id !== 'string' || !id.startsWith(BOX_WIDGET_PREFIX)) {
+    return false;
+  }
+  return BOX_SLUG_RE.test(id.slice(BOX_WIDGET_PREFIX.length));
+}
+
+export function toDesktopBoxWidgetId(boxId: string): DesktopBoxWidgetId {
+  return `${BOX_WIDGET_PREFIX}${boxId}`;
+}
+
+export function fromDesktopBoxWidgetId(id: string | null | undefined): string | null {
+  return isDesktopBoxWidgetId(id) ? id.slice(BOX_WIDGET_PREFIX.length) : null;
+}
 
 export function isPluginWidgetId(id: string | null | undefined): id is PluginWidgetId {
   if (typeof id !== 'string' || !id.startsWith(PLUGIN_WIDGET_PREFIX)) {
@@ -45,6 +64,7 @@ export interface DesktopWidgetState {
   y: number | null;
   width: number;
   height: number;
+  collapsed?: boolean;
 }
 
 export interface WidgetComponentProps {

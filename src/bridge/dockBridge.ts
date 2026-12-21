@@ -21,7 +21,14 @@ const previewState: DockStateSnapshot = {
   hasDarkBg: false,
   bgOpacity: 0.42,
   bgRevision: 1,
-  enabledModules: ['home', 'file-shelf', 'clipboard-history', 'quick-notes', 'quick-launcher'],
+  enabledModules: [
+    'home',
+    'desktop-organizer',
+    'file-shelf',
+    'clipboard-history',
+    'quick-notes',
+    'quick-launcher',
+  ],
 };
 
 const previewBgUrls: Record<DockTheme, string | null> = {

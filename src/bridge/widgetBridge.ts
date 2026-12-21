@@ -79,12 +79,24 @@ export const widgetBridge = {
 
   async openWidget(widgetId: WidgetId, layer?: WidgetLayer): Promise<DesktopWidgetState> {
     if (!isTauriRuntime()) {
-      const target = PREVIEW_DEFAULTS.find((w) => w.widgetId === widgetId) ?? PREVIEW_DEFAULTS[0];
+      let target = PREVIEW_DEFAULTS.find((w) => w.widgetId === widgetId);
       if (!target) {
-        throw new Error('Unknown widget');
+        target = {
+          widgetId,
+          open: true,
+          layer: layer ?? 'desktop',
+          opacity: 0.18,
+          x: null,
+          y: null,
+          width: 312,
+          height: 268,
+          collapsed: false,
+        };
+        PREVIEW_DEFAULTS.push(target);
+      } else {
+        target.open = true;
+        if (layer) target.layer = layer;
       }
-      target.open = true;
-      if (layer) target.layer = layer;
       emitPreview();
       return { ...target };
     }
@@ -141,6 +153,19 @@ export const widgetBridge = {
       return { ...target };
     }
     return invokeBridge<DesktopWidgetState>('widget_set_opacity', { widgetId, opacity });
+  },
+
+  async setCollapsed(widgetId: WidgetId, collapsed: boolean): Promise<DesktopWidgetState> {
+    if (!isTauriRuntime()) {
+      const target = PREVIEW_DEFAULTS.find((w) => w.widgetId === widgetId) ?? PREVIEW_DEFAULTS[0];
+      if (!target) {
+        throw new Error('Unknown widget');
+      }
+      target.collapsed = collapsed;
+      emitPreview();
+      return { ...target };
+    }
+    return invokeBridge<DesktopWidgetState>('widget_set_collapsed', { widgetId, collapsed });
   },
 
   async beginDrag(widgetId: WidgetId): Promise<void> {

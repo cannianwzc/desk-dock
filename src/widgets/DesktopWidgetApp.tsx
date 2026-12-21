@@ -1,4 +1,13 @@
-import { ArrowUpRight, Droplet, GripHorizontal, Layers, Pin, X } from 'lucide-react';
+import {
+  ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
+  Droplet,
+  GripHorizontal,
+  Layers,
+  Pin,
+  X,
+} from 'lucide-react';
 import {
   type CSSProperties,
   type MouseEvent,
@@ -9,12 +18,20 @@ import {
 } from 'react';
 
 import { dockBridge } from '@/bridge/dockBridge';
+import { storageBridge } from '@/bridge/storageBridge';
 import { widgetBridge } from '@/bridge/widgetBridge';
 import { ResizeHandles } from '@/components/ResizeHandles';
 import { usePalette } from '@/theme/usePalette';
+import type { DesktopOrganizerConfig, VirtualBoxConfig } from '@/types/desktopOrganizer';
 import type { DockTheme, ResizeDirection } from '@/types/dock';
 import type { ToastTone } from '@/types/module';
-import type { WidgetId, WidgetLayer } from '@/types/widget';
+import { fromDesktopBoxWidgetId, type WidgetId, type WidgetLayer } from '@/types/widget';
+import {
+  createDefaultOrganizerConfig,
+  DESKTOP_ORGANIZER_MODULE_ID,
+  sanitizeOrganizerConfig,
+} from '@/utils/desktopOrganizer';
+import { resolveDesktopBoxIcon } from './desktopBoxIcons';
 import { resolveWidgetDefinition } from './registry';
 import { useInstalledPlugins } from './useInstalledPlugins';
 
@@ -59,15 +76,19 @@ interface LocalToast {
 
 export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
   const { plugins: installedPlugins } = useInstalledPlugins();
+  const boxId = fromDesktopBoxWidgetId(widgetId);
+  const [boxMeta, setBoxMeta] = useState<VirtualBoxConfig | null>(null);
   const def = resolveWidgetDefinition(widgetId, installedPlugins);
   const [theme, setTheme] = useState<DockTheme>('dark');
   const [paletteId, setPaletteId] = useState('wine');
   const [nativeBackdrop, setNativeBackdrop] = useState(false);
   const [layer, setLayer] = useState<WidgetLayer>('desktop');
   const [opacity, setOpacity] = useState(0.18);
+  const [collapsed, setCollapsed] = useState(false);
   const [toast, setToast] = useState<LocalToast | null>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
   const toastSeqRef = useRef(0);
+  const lastHeaderDownAtRef = useRef(0);
 
   const notify = useCallback((message: string, tone: ToastTone = 'info', durationMs = 1800) => {
     const id = ++toastSeqRef.current;
@@ -92,6 +113,46 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
   usePalette(theme, paletteId, installedPlugins);
 
   useEffect(() => {
+    if (!boxId) {
+      setBoxMeta(null);
+      return;
+    }
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    const loadMeta = async () => {
+      const loaded = await storageBridge.loadModule<DesktopOrganizerConfig>(
+        DESKTOP_ORGANIZER_MODULE_ID,
+        createDefaultOrganizerConfig(),
+        sanitizeOrganizerConfig,
+      );
+      if (disposed) return;
+      const cfg =
+        loaded.status === 'loaded' || loaded.status === 'empty'
+          ? sanitizeOrganizerConfig(loaded.data)
+          : createDefaultOrganizerConfig();
+      setBoxMeta(cfg.boxes.find((b) => b.id === boxId) ?? null);
+    };
+
+    void loadMeta();
+    void storageBridge
+      .onModuleUpdated(DESKTOP_ORGANIZER_MODULE_ID, () => {
+        if (!disposed) {
+          void loadMeta();
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [boxId]);
+
+  useEffect(() => {
     let disposed = false;
     let unlistenDock: (() => void) | undefined;
     let unlistenWidgets: (() => void) | undefined;
@@ -112,6 +173,7 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
         if (self) {
           setLayer(self.layer);
           setOpacity(self.opacity);
+          setCollapsed(Boolean(self.collapsed));
         }
       }),
     ]).then(([dockSnap, states, uDock, uWidgets]) => {
@@ -129,6 +191,7 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
       if (self) {
         setLayer(self.layer);
         setOpacity(self.opacity);
+        setCollapsed(Boolean(self.collapsed));
       }
     });
 
@@ -190,6 +253,14 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
 
   const handleHeaderMouseDown = (e: MouseEvent) => {
     if (e.button !== 0) return;
+    const now = Date.now();
+    if (now - lastHeaderDownAtRef.current < 320) {
+      lastHeaderDownAtRef.current = 0;
+      e.preventDefault();
+      handleToggleCollapsed();
+      return;
+    }
+    lastHeaderDownAtRef.current = now;
     void widgetBridge.beginDrag(widgetId);
     const persistOnce = () => {
       window.removeEventListener('mouseup', persistOnce);
@@ -238,6 +309,14 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
     notify(`${label}（底色 ${Math.round(nextOpacity * 100)}%）`, 'info', 1400);
   };
 
+  const handleToggleCollapsed = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    void widgetBridge.setCollapsed(widgetId, next).catch(() => {
+      setCollapsed(collapsed);
+    });
+  };
+
   const handleOpenInMain = useCallback((moduleId: string) => {
     void widgetBridge.openModuleInMain(moduleId);
   }, []);
@@ -265,7 +344,9 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
     return null;
   }
 
-  const Icon = def.icon;
+  const Icon = boxMeta ? resolveDesktopBoxIcon(boxMeta.iconKey) : def.icon;
+  const displayTitle = boxMeta?.name ?? def.name;
+  const displayAccent = boxMeta?.accentGradient ?? def.accentGradient;
   const WidgetComp = def.component;
   const isTopmost = layer === 'topmost';
   const isLight = theme === 'light';
@@ -316,20 +397,20 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
     >
       <header
         className="flex h-8 shrink-0 items-center justify-between px-2.5"
-        style={{ borderBottom: '1px solid var(--border-divider)' }}
+        style={collapsed ? undefined : { borderBottom: '1px solid var(--border-divider)' }}
       >
         <div
           onMouseDown={handleHeaderMouseDown}
-          title="按住拖动到桌面任意位置 · 拖动边缘可拉大"
+          title="按住拖动到桌面任意位置 · 双击卷起/展开"
           className="flex min-w-0 flex-1 cursor-grab items-center gap-1.5 py-1 select-none active:cursor-grabbing"
         >
           <span
             className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md text-white"
-            style={{ background: def.accentGradient }}
+            style={{ background: displayAccent }}
           >
             <Icon className="h-2.5 w-2.5" />
           </span>
-          <span className="truncate text-[11.5px] font-semibold">{def.name}</span>
+          <span className="truncate text-[11.5px] font-semibold">{displayTitle}</span>
           <GripHorizontal
             className="h-3 w-3 shrink-0 opacity-45"
             style={{ color: 'var(--text-muted)' }}
@@ -337,6 +418,16 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 opacity-55 transition-opacity duration-150 group-hover/widget:opacity-100">
+          <button
+            type="button"
+            aria-label={collapsed ? '展开盒子' : '卷起为标题条'}
+            title={collapsed ? '展开内容（或双击标题栏）' : '卷起为细标题条（或双击标题栏）'}
+            onClick={handleToggleCollapsed}
+            className="fluent-icon-btn cursor-pointer rounded-md p-1"
+          >
+            {collapsed ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
+          </button>
+
           <button
             type="button"
             aria-label={isTopmost ? '切换为贴桌面背景' : '切换为悬浮置顶'}
@@ -388,20 +479,22 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
         </div>
       </header>
 
-      <div className="desk-scroll flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5">
-        <WidgetComp
-          mode="desktop"
-          isVisible={true}
-          size="full"
-          theme={theme}
-          styleRevision={`${layer}:${bgAlpha.toFixed(2)}`}
-          onOpenModule={handleOpenInMain}
-          onRequestFocus={handleRequestFocus}
-          notify={notify}
-        />
-      </div>
+      {!collapsed ? (
+        <div className="desk-scroll flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5">
+          <WidgetComp
+            mode="desktop"
+            isVisible={true}
+            size="full"
+            theme={theme}
+            styleRevision={`${layer}:${bgAlpha.toFixed(2)}`}
+            onOpenModule={handleOpenInMain}
+            onRequestFocus={handleRequestFocus}
+            notify={notify}
+          />
+        </div>
+      ) : null}
 
-      {toast ? (
+      {toast && !collapsed ? (
         <div
           key={toast.id}
           role="status"
@@ -425,13 +518,15 @@ export function DesktopWidgetApp({ widgetId }: { widgetId: WidgetId }) {
           {toast.message}
         </div>
       ) : null}
-      <ResizeHandles
-        directions={WIDGET_RESIZE_DIRECTIONS}
-        onBeginResize={handleBeginResize}
-        onUpdateResize={handleUpdateResize}
-        onEndResize={handleEndResize}
-        cornerHint="se"
-      />
+      {!collapsed ? (
+        <ResizeHandles
+          directions={WIDGET_RESIZE_DIRECTIONS}
+          onBeginResize={handleBeginResize}
+          onUpdateResize={handleUpdateResize}
+          onEndResize={handleEndResize}
+          cornerHint="se"
+        />
+      ) : null}
     </div>
   );
 }
