@@ -236,9 +236,14 @@ export const DesktopOrganizerModule = memo(function DesktopOrganizerModule({
         {/* 安心选项 */}
         <div className="space-y-1.5 border-t pt-2" style={{ borderColor: 'var(--border-divider)' }}>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10.5px]" style={{ color: 'var(--text-secondary)' }}>
-              退出 DeskDock 时自动恢复原生桌面图标
-            </span>
+            <div className="min-w-0">
+              <span className="block text-[10.5px]" style={{ color: 'var(--text-secondary)' }}>
+                退出或异常关闭时自动恢复原生桌面图标
+              </span>
+              <span className="block text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                含防强杀守护进程；也可桌面右键 → 查看 → 显示桌面图标手动恢复
+              </span>
+            </div>
             <button
               type="button"
               role="switch"

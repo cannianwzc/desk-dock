@@ -137,6 +137,12 @@ fn handle_plugin_protocol(
     }
 }
 
+/// Handles lightweight non-GUI CLI helper modes (such as the crash-safe desktop icon restore
+/// watchdog) before initializing Tauri or `WebView2`.
+pub fn try_run_cli_helper() -> bool {
+    services::desktop_organizer::try_run_watchdog_from_args()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()

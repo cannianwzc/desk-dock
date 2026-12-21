@@ -1,14 +1,16 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter};
 
 use crate::error::{AppError, AppResult};
+use crate::infra::sync::lock_unpoisoned;
 use crate::models::desktop_organizer::{DesktopEntry, DesktopEntrySource, DesktopScanSnapshot};
 use crate::modules::{BackendModule, ModuleContext};
 use crate::platform;
@@ -16,7 +18,9 @@ use crate::platform;
 pub const DESKTOP_ORGANIZER_MODULE_ID: &str = "desktop-organizer";
 pub const DESKTOP_CHANGED_EVENT: &str = "desktop-organizer://changed";
 pub const DESKTOP_ICONS_CHANGED_EVENT: &str = "desktop-organizer://icons-changed";
+pub const WATCHDOG_CLI_FLAG: &str = "--desktop-icons-watchdog";
 
+const GUARD_SENTINEL_FILENAME: &str = ".desktop-icons-guard";
 const MAX_DESKTOP_ENTRIES: usize = 600;
 
 #[derive(Clone)]
@@ -26,6 +30,8 @@ pub struct DesktopOrganizerService {
     hid_by_app: Arc<AtomicBool>,
     restore_on_exit: Arc<AtomicBool>,
     watcher_started: Arc<AtomicBool>,
+    guard_path: Arc<Mutex<Option<PathBuf>>>,
+    watchdog_child: Arc<Mutex<Option<Child>>>,
 }
 
 impl Default for DesktopOrganizerService {
@@ -42,6 +48,8 @@ impl DesktopOrganizerService {
             hid_by_app: Arc::new(AtomicBool::new(false)),
             restore_on_exit: Arc::new(AtomicBool::new(true)),
             watcher_started: Arc::new(AtomicBool::new(false)),
+            guard_path: Arc::new(Mutex::new(None)),
+            watchdog_child: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -98,6 +106,7 @@ impl DesktopOrganizerService {
 
     pub fn set_restore_on_exit(&self, enabled: bool) {
         self.restore_on_exit.store(enabled, Ordering::Release);
+        self.sync_icon_guard();
     }
 
     pub fn set_icons_visible(
@@ -111,9 +120,77 @@ impl DesktopOrganizerService {
         }
         let actual = platform::set_desktop_icons_visible(visible).map_err(AppError::Message)?;
         self.hid_by_app.store(!actual, Ordering::Release);
+        self.sync_icon_guard();
         let _ = app.emit(DESKTOP_ICONS_CHANGED_EVENT, actual);
         Ok(actual)
     }
+
+    fn current_guard_path(&self) -> Option<PathBuf> {
+        lock_unpoisoned(&self.guard_path, "organizer_guard_path").clone()
+    }
+
+    fn sync_icon_guard(&self) {
+        let Some(path) = self.current_guard_path() else {
+            return;
+        };
+        let should_guard =
+            self.hid_by_app.load(Ordering::Acquire) && self.restore_on_exit.load(Ordering::Acquire);
+        if should_guard {
+            let pid = std::process::id();
+            if let Err(err) = write_guard_sentinel(&path, pid) {
+                tracing::warn!(error = %err, "Failed to write desktop icon guard sentinel");
+                return;
+            }
+            self.ensure_watchdog_spawned(&path, pid);
+        } else {
+            remove_guard_sentinel(&path);
+        }
+    }
+
+    #[cfg(windows)]
+    fn ensure_watchdog_spawned(&self, guard_path: &Path, parent_pid: u32) {
+        use std::os::windows::process::CommandExt;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let mut slot = lock_unpoisoned(&self.watchdog_child, "organizer_watchdog_slot");
+        if let Some(child) = slot.as_mut() {
+            match child.try_wait() {
+                Ok(None) => return,
+                Ok(Some(_)) | Err(_) => {
+                    *slot = None;
+                }
+            }
+        }
+
+        let Ok(exe_path) = std::env::current_exe() else {
+            tracing::warn!("Could not resolve current_exe for desktop icon watchdog");
+            return;
+        };
+
+        let mut cmd = Command::new(exe_path);
+        cmd.arg(WATCHDOG_CLI_FLAG)
+            .arg(parent_pid.to_string())
+            .arg(guard_path.as_os_str())
+            .creation_flags(CREATE_NO_WINDOW);
+
+        match cmd.spawn() {
+            Ok(child) => {
+                tracing::info!(
+                    watchdog_pid = child.id(),
+                    parent_pid,
+                    "Spawned crash-safe desktop icon restore watchdog"
+                );
+                *slot = Some(child);
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "Failed to spawn desktop icon restore watchdog");
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn ensure_watchdog_spawned(&self, _guard_path: &Path, _parent_pid: u32) {}
 
     pub fn toggle_icons_visible(&self, app: &AppHandle) -> AppResult<bool> {
         let current = Self::get_icons_visible();
@@ -163,6 +240,9 @@ impl BackendModule for DesktopOrganizerService {
     }
 
     fn on_start(&self, ctx: &ModuleContext<'_>) -> AppResult<()> {
+        let guard_file = ctx.storage.base_dir().join(GUARD_SENTINEL_FILENAME);
+        *lock_unpoisoned(&self.guard_path, "organizer_guard_init") = Some(guard_file.clone());
+
         if let Ok(Some(saved)) = ctx
             .storage
             .load_module_typed::<serde_json::Value>(DESKTOP_ORGANIZER_MODULE_ID)
@@ -174,6 +254,24 @@ impl BackendModule for DesktopOrganizerService {
                 self.restore_on_exit.store(restore, Ordering::Release);
             }
         }
+
+        // Startup safety net: if a previous session crashed or lost power while hiding icons
+        // (and even the watchdog couldn't run), recover native desktop icons immediately.
+        if let Some(prev_pid) = read_guard_sentinel(&guard_file) {
+            if prev_pid != std::process::id() && !is_process_alive(prev_pid) {
+                remove_guard_sentinel(&guard_file);
+                if self.restore_on_exit.load(Ordering::Acquire)
+                    && platform::is_desktop_icons_visible() == Some(false)
+                {
+                    tracing::info!(
+                        prev_pid,
+                        "Recovered hidden Windows desktop icons left by an unclean previous exit"
+                    );
+                    let _ = platform::set_desktop_icons_visible(true);
+                }
+            }
+        }
+
         self.start_watcher(ctx.app.clone());
         Ok(())
     }
@@ -184,6 +282,10 @@ impl BackendModule for DesktopOrganizerService {
 
     fn on_shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
+
+        if let Some(path) = self.current_guard_path() {
+            remove_guard_sentinel(&path);
+        }
 
         if self.hid_by_app.load(Ordering::Acquire) && self.restore_on_exit.load(Ordering::Acquire) {
             tracing::info!("Restoring native Windows desktop icons on DeskDock exit");
@@ -406,9 +508,119 @@ fn run_desktop_watcher_loop(
     }
 }
 
+fn write_guard_sentinel(path: &Path, pid: u32) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, pid.to_string())
+}
+
+fn read_guard_sentinel(path: &Path) -> Option<u32> {
+    let raw = fs::read_to_string(path).ok()?;
+    raw.trim().parse::<u32>().ok()
+}
+
+fn remove_guard_sentinel(path: &Path) {
+    let _ = fs::remove_file(path);
+}
+
+#[cfg(windows)]
+fn is_process_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let status = WaitForSingleObject(handle, 0);
+        let _ = CloseHandle(handle);
+        status == WAIT_TIMEOUT
+    }
+}
+
+#[cfg(not(windows))]
+fn is_process_alive(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn wait_for_parent_exit(parent_pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
+    };
+
+    if parent_pid == 0 {
+        return;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, parent_pid);
+        if handle.is_null() {
+            return;
+        }
+        let _ = WaitForSingleObject(handle, INFINITE);
+        let _ = CloseHandle(handle);
+    }
+}
+
+#[cfg(not(windows))]
+fn wait_for_parent_exit(_parent_pid: u32) {}
+
+/// Entrypoint invoked by `main.rs` before Tauri / `WebView2` boots when `DeskDock` is spawned
+/// as `--desktop-icons-watchdog <parent_pid> <guard_sentinel_path>`.
+/// Sleeps on the OS kernel process handle (0% CPU) and restores Windows native desktop icons
+/// immediately if the parent process crashes or is hard-killed while icons were hidden.
+pub fn try_run_watchdog_from_args() -> bool {
+    let mut args = std::env::args_os();
+    let _exe = args.next();
+    let Some(flag) = args.next() else {
+        return false;
+    };
+    if flag != WATCHDOG_CLI_FLAG {
+        return false;
+    }
+
+    let parent_pid = args
+        .next()
+        .and_then(|s| s.to_str().and_then(|v| v.parse::<u32>().ok()))
+        .unwrap_or(0);
+    let Some(guard_path) = args.next().map(PathBuf::from) else {
+        return true;
+    };
+
+    if parent_pid == 0 {
+        return true;
+    }
+
+    wait_for_parent_exit(parent_pid);
+
+    if read_guard_sentinel(&guard_path) == Some(parent_pid) {
+        remove_guard_sentinel(&guard_path);
+        let _ = platform::set_desktop_icons_visible(true);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guard_sentinel_roundtrips_and_clears_cleanly() {
+        let tmp =
+            std::env::temp_dir().join(format!("deskdock-guard-test-{}.tmp", std::process::id()));
+        write_guard_sentinel(&tmp, 4242).expect("sentinel should write");
+        assert_eq!(read_guard_sentinel(&tmp), Some(4242));
+        remove_guard_sentinel(&tmp);
+        assert_eq!(read_guard_sentinel(&tmp), None);
+    }
 
     #[test]
     fn classifies_common_desktop_entries_accurately() {
