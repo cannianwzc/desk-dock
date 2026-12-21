@@ -2,12 +2,19 @@ import { create } from 'zustand';
 
 import { toBridgeError } from '@/bridge/runtime';
 import { pluginBridge } from '@/bridge/pluginBridge';
-import type { InstalledPluginRecord, StoreModuleSummary } from '@/types/plugin';
+import type {
+  FeedbackSubmitRequest,
+  FeedbackSubmitResponse,
+  InstalledPluginRecord,
+  StoreAnnouncement,
+  StoreModuleSummary,
+} from '@/types/plugin';
 
 interface PluginStoreState {
   hydrated: boolean;
   storeUrl: string;
   storeName: string;
+  announcements: StoreAnnouncement[];
   catalog: StoreModuleSummary[];
   catalogLoading: boolean;
   catalogError: string | null;
@@ -18,6 +25,7 @@ interface PluginStoreState {
   refreshInstalled: () => Promise<void>;
   refreshCatalog: () => Promise<void>;
   setStoreUrl: (url: string) => Promise<void>;
+  submitFeedback: (payload: FeedbackSubmitRequest) => Promise<FeedbackSubmitResponse>;
   installPlugin: (pluginId: string) => Promise<InstalledPluginRecord>;
   setPluginEnabled: (pluginId: string, enabled: boolean) => Promise<void>;
   uninstallPlugin: (pluginId: string, clearData?: boolean) => Promise<void>;
@@ -27,6 +35,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
   hydrated: false,
   storeUrl: 'http://127.0.0.1:8787',
   storeName: 'DeskDock 官方模块商店',
+  announcements: [],
   catalog: [],
   catalogLoading: false,
   catalogError: null,
@@ -62,6 +71,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       const res = await pluginBridge.fetchCatalog();
       set({
         storeName: res.storeName || 'DeskDock 模块商店',
+        announcements: res.announcements ?? [],
         catalog: res.modules ?? [],
         catalogLoading: false,
         catalogError: null,
@@ -78,6 +88,10 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     const cfg = await pluginBridge.setStoreUrl(url);
     set({ storeUrl: cfg.storeUrl });
     await get().refreshCatalog();
+  },
+
+  submitFeedback: async (payload) => {
+    return pluginBridge.submitFeedback(payload);
   },
 
   installPlugin: async (pluginId) => {

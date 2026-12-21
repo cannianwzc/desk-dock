@@ -1,4 +1,13 @@
-import { ArrowLeft, Check, ImagePlus, Moon, Settings, Sun, Trash2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  ImagePlus,
+  MessageSquarePlus,
+  Moon,
+  Settings,
+  Sun,
+  Trash2,
+} from 'lucide-react';
 import { type ChangeEvent, type RefObject, useCallback, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -21,6 +30,7 @@ interface SettingsPanelProps {
   onClearBackground: (theme: DockTheme) => Promise<void>;
   onChangeBgOpacity: (opacity: number) => void;
   onAcquireDragLock: () => () => void;
+  onOpenFeedback: () => void;
   onNotify: (message: string, tone?: ToastTone, durationMs?: number) => void;
   onClose: () => void;
 }
@@ -59,6 +69,7 @@ export function SettingsPanel({
   onClearBackground,
   onChangeBgOpacity,
   onAcquireDragLock,
+  onOpenFeedback,
   onNotify,
   onClose,
 }: SettingsPanelProps) {
@@ -403,6 +414,24 @@ export function SettingsPanel({
         </div>
 
         <DesktopWidgetsSection onNotify={onNotify} />
+
+        <div className="fluent-card flex items-center justify-between gap-3 rounded-xl px-3 py-2.5">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold">意见反馈与插件许愿</p>
+            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              核心功能纯离线运行，仅反馈提交与商店目录访问服务端
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenFeedback}
+            className="fluent-pill inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
+            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            去反馈
+          </button>
+        </div>
       </div>
     </div>
   );

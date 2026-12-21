@@ -31,15 +31,48 @@ export interface PluginManifest {
 }
 
 export interface StoreModuleSummary extends PluginManifest {
+  packageFormat?: string;
   sizeBytes: number;
+  fileCount?: number;
+  coverUrl?: string | null;
   sha256: string;
   updatedAt: string;
+}
+
+export type StoreAnnouncementActionType = 'none' | 'copy' | 'url' | 'plugin';
+export type StoreAnnouncementAccent = 'rose' | 'dusk' | 'sage' | 'amber';
+
+export interface StoreAnnouncement {
+  id: string;
+  tag: string;
+  title: string;
+  subtitle: string;
+  actionType: StoreAnnouncementActionType;
+  actionValue: string;
+  actionLabel: string;
+  accent: StoreAnnouncementAccent;
+  priority: number;
 }
 
 export interface StoreCatalogResponse {
   storeName: string;
   apiVersion: number;
+  announcements?: StoreAnnouncement[];
   modules: StoreModuleSummary[];
+}
+
+export type FeedbackCategory = 'feature' | 'bug' | 'plugin' | 'other';
+
+export interface FeedbackSubmitRequest {
+  category: FeedbackCategory;
+  content: string;
+  contact: string;
+  includeEnv: boolean;
+}
+
+export interface FeedbackSubmitResponse {
+  id: string;
+  createdAt: string;
 }
 
 export interface InstalledPluginRecord {

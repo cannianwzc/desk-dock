@@ -6,12 +6,12 @@ import {
   GripVertical,
   LayoutDashboard,
   Loader2,
+  MessageSquarePlus,
   Package,
   Pin,
   PinOff,
   Power,
   RefreshCw,
-  Server,
   Settings2,
   Store,
   Trash2,
@@ -19,6 +19,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { StoreAnnouncementBar } from '@/components/StoreAnnouncementBar';
 import { buildPluginGradient, resolvePluginIcon } from '@/plugins/pluginIcons';
 import {
   type DockModuleCategory,
@@ -28,6 +29,7 @@ import {
 import {
   type InstalledPluginRecord,
   PERMISSION_LABELS,
+  type StoreAnnouncement,
   type StoreModuleSummary,
 } from '@/types/plugin';
 import { toPluginWidgetId } from '@/types/widget';
@@ -46,6 +48,7 @@ interface ModuleManagerPanelProps {
   pinnedDesktopWidgetIds?: ReadonlySet<string>;
   storeUrl: string;
   storeName: string;
+  announcements: StoreAnnouncement[];
   catalog: StoreModuleSummary[];
   catalogLoading: boolean;
   catalogError: string | null;
@@ -57,6 +60,8 @@ interface ModuleManagerPanelProps {
   onOpenModuleSettings?: (moduleId: string) => void;
   onRefreshCatalog: () => void;
   onSaveStoreUrl: (url: string) => Promise<void>;
+  onAnnouncementAction: (announcement: StoreAnnouncement) => void;
+  onOpenFeedback: () => void;
   onInstallPlugin: (pluginId: string) => Promise<void>;
   onTogglePluginEnabled: (pluginId: string, enabled: boolean) => Promise<void>;
   onTogglePluginHome?: (pluginId: string) => Promise<void>;
@@ -83,8 +88,9 @@ export function ModuleManagerPanel({
   installedPlugins,
   homeWidgetIds,
   pinnedDesktopWidgetIds,
-  storeUrl,
+  storeUrl: _storeUrl,
   storeName,
+  announcements,
   catalog,
   catalogLoading,
   catalogError,
@@ -95,7 +101,9 @@ export function ModuleManagerPanel({
   onOpenModule,
   onOpenModuleSettings,
   onRefreshCatalog,
-  onSaveStoreUrl,
+  onSaveStoreUrl: _onSaveStoreUrl,
+  onAnnouncementAction,
+  onOpenFeedback,
   onInstallPlugin,
   onTogglePluginEnabled,
   onTogglePluginHome,
@@ -107,14 +115,8 @@ export function ModuleManagerPanel({
 }: ModuleManagerPanelProps) {
   const [activeTab, setActiveTab] = useState<PanelTab>('installed');
   const [filter, setFilter] = useState<ModuleFilter>('all');
-  const [urlDraft, setUrlDraft] = useState(storeUrl);
-  const [savingUrl, setSavingUrl] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const autoFetchedRef = useRef(false);
-
-  useEffect(() => {
-    setUrlDraft(storeUrl);
-  }, [storeUrl]);
 
   useEffect(() => {
     if (activeTab === 'store' && !autoFetchedRef.current && catalog.length === 0) {
@@ -181,17 +183,6 @@ export function ModuleManagerPanel({
 
   const draggingMod = draggingId ? modules.find((m) => m.id === draggingId) : null;
   const DragIcon = draggingMod?.icon;
-  const urlChanged = urlDraft.trim().replace(/\/+$/, '') !== storeUrl.trim().replace(/\/+$/, '');
-
-  const handleApplyStoreUrl = async () => {
-    if (!urlDraft.trim()) return;
-    setSavingUrl(true);
-    try {
-      await onSaveStoreUrl(urlDraft.trim());
-    } finally {
-      setSavingUrl(false);
-    }
-  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5">
@@ -244,16 +235,29 @@ export function ModuleManagerPanel({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          title="返回工作台"
-          className="fluent-pill fluent-icon-btn inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium"
-          style={{ background: 'var(--surface-subtle)' }}
-        >
-          <ArrowLeft className="h-3 w-3" />
-          返回
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenFeedback}
+            title="提交功能建议、Bug 反馈或插件许愿"
+            className="fluent-pill fluent-icon-btn inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium"
+            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            <MessageSquarePlus className="h-3 w-3" />
+            <span>反馈</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            title="返回工作台"
+            className="fluent-pill fluent-icon-btn inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium"
+            style={{ background: 'var(--surface-subtle)' }}
+          >
+            <ArrowLeft className="h-3 w-3" />
+            返回
+          </button>
+        </div>
       </div>
 
       {/* 子栏：已安装分类筛选 或 模块商店服务端地址栏 */}
@@ -294,33 +298,30 @@ export function ModuleManagerPanel({
         </div>
       ) : (
         <div
-          className="flex shrink-0 items-center gap-1.5 rounded-xl px-2 py-1.5"
+          className="flex shrink-0 items-center justify-between gap-2 rounded-xl px-2.5 py-1.5"
           style={{ background: 'var(--surface-subtle)' }}
         >
-          <Server className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-          <input
-            type="url"
-            value={urlDraft}
-            onChange={(e) => setUrlDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleApplyStoreUrl();
-            }}
-            placeholder="http://127.0.0.1:8787"
-            aria-label="模块商店服务端地址"
-            className="min-w-0 flex-1 bg-transparent font-mono text-[11px] focus:outline-none"
-            style={{ color: 'var(--text-primary)' }}
-          />
-          {urlChanged ? (
-            <button
-              type="button"
-              disabled={savingUrl}
-              onClick={() => void handleApplyStoreUrl()}
-              className="fluent-pill shrink-0 cursor-pointer rounded-lg px-2 py-0.5 text-[10.5px] font-semibold text-white disabled:opacity-50"
-              style={{ background: 'var(--accent)', color: 'var(--on-accent)' }}
-            >
-              {savingUrl ? '保存中' : '切换源'}
-            </button>
-          ) : null}
+          <div className="flex min-w-0 items-center gap-2 text-[11px]">
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 shrink-0 rounded-full ${catalogLoading ? 'animate-pulse' : ''}`}
+              style={{
+                background: catalogError
+                  ? 'var(--danger)'
+                  : catalogLoading
+                    ? 'var(--accent)'
+                    : 'var(--success, #22c55e)',
+              }}
+            />
+            <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+              {catalogLoading ? '正在连接商店…' : catalogError ? '商店连接异常' : '商店已连接'}
+            </span>
+            {!catalogLoading && !catalogError ? (
+              <span className="shrink-0 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                · 共 {catalog.length} 款扩展
+              </span>
+            ) : null}
+          </div>
           <button
             type="button"
             disabled={catalogLoading}
@@ -332,6 +333,11 @@ export function ModuleManagerPanel({
           </button>
         </div>
       )}
+
+      {/* 模块商店顶部固定轮播公告（不随下方模块列表滚动） */}
+      {activeTab === 'store' && announcements.length > 0 ? (
+        <StoreAnnouncementBar announcements={announcements} onAction={onAnnouncementAction} />
+      ) : null}
 
       {/* 主体滚动区 */}
       <div ref={scrollRef} className="desk-scroll min-h-0 flex-1 overflow-y-auto pr-0.5">
@@ -745,11 +751,11 @@ export function ModuleManagerPanel({
                 style={{ background: 'var(--surface-subtle)', color: 'var(--text-muted)' }}
               >
                 <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--accent)' }} />
-                <span>正在连接模块商店 {storeUrl} …</span>
+                <span>正在连接模块商店…</span>
               </div>
             ) : catalogError ? (
               <div className="fluent-card flex flex-col items-center justify-center gap-2 rounded-2xl p-4 text-center">
-                <p className="text-[12px] font-semibold">无法连接到模块商店服务端</p>
+                <p className="text-[12px] font-semibold">暂时无法连接模块商店</p>
                 <p
                   className="max-w-full text-[11px] break-all"
                   style={{ color: 'var(--text-secondary)' }}
@@ -757,7 +763,7 @@ export function ModuleManagerPanel({
                   {catalogError}
                 </p>
                 <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                  请确认商店服务已启动，或在上方地址栏配置可用的远程模块商店地址
+                  请检查网络后点击下方按钮重试
                 </p>
                 <button
                   type="button"
@@ -1028,7 +1034,7 @@ export function ModuleManagerPanel({
       >
         {activeTab === 'installed'
           ? '内置积木支持左上角拖拉拽排序 · 商店扩展支持随时停止释放或彻底卸载'
-          : '支持在上方切换自建或第三方模块商店源地址'}
+          : `${storeName} · 模块均经 SHA-256 校验并在本地沙箱隔离运行`}
       </footer>
 
       {draggingMod && ghostPos && DragIcon

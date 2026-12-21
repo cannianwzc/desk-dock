@@ -1,6 +1,8 @@
 import { listen } from '@tauri-apps/api/event';
 
 import type {
+  FeedbackSubmitRequest,
+  FeedbackSubmitResponse,
   InstalledPluginRecord,
   PluginHttpResponse,
   StoreCatalogResponse,
@@ -35,6 +37,27 @@ export const pluginBridge = {
       return (await resp.json()) as StoreCatalogResponse;
     }
     return invokeBridge<StoreCatalogResponse>('store_fetch_catalog');
+  },
+
+  async submitFeedback(payload: FeedbackSubmitRequest): Promise<FeedbackSubmitResponse> {
+    if (!isTauriRuntime()) {
+      const resp = await fetch(`${previewStoreUrl}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await resp.json().catch(() => ({}))) as Partial<FeedbackSubmitResponse> & {
+        error?: string;
+      };
+      if (!resp.ok) {
+        throw new Error(data.error || `提交失败（HTTP ${resp.status}）`);
+      }
+      return {
+        id: data.id ?? '',
+        createdAt: data.createdAt ?? new Date().toISOString(),
+      };
+    }
+    return invokeBridge<FeedbackSubmitResponse>('store_submit_feedback', { payload });
   },
 
   async listInstalled(): Promise<InstalledPluginRecord[]> {

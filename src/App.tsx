@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react
 import { useShallow } from 'zustand/react/shallow';
 
 import { toBridgeError } from '@/bridge/runtime';
+import { systemBridge } from '@/bridge/systemBridge';
 import { widgetBridge } from '@/bridge/widgetBridge';
 import { DragTransferOverlay } from '@/components/DragTransferOverlay';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -15,7 +16,7 @@ import { useToastStore } from '@/store/useToastStore';
 import { usePalette } from '@/theme/usePalette';
 import type { ResizeDirection } from '@/types/dock';
 import type { DockModuleDefinition, DockModuleHostContext } from '@/types/module';
-import { fromPluginTabId, toPluginTabId } from '@/types/plugin';
+import { fromPluginTabId, type StoreAnnouncement, toPluginTabId } from '@/types/plugin';
 import { toPluginWidgetId, type WidgetId } from '@/types/widget';
 import { registerCrossAppDropExecutor } from '@/utils/dragTransferBus';
 import { executeCrossAppDrop } from '@/widgets/crossAppDropHandler';
@@ -35,6 +36,9 @@ const PluginRuntimeHost = lazy(() =>
 );
 const PluginSettingsView = lazy(() =>
   import('@/plugins/PluginSettingsView').then((m) => ({ default: m.PluginSettingsView })),
+);
+const FeedbackModal = lazy(() =>
+  import('@/components/FeedbackModal').then((m) => ({ default: m.FeedbackModal })),
 );
 
 const CONFIGURABLE_MODULE_IDS: ReadonlySet<string> = new Set(
@@ -168,6 +172,7 @@ export function App() {
   const {
     storeUrl,
     storeName,
+    announcements,
     catalog,
     catalogLoading,
     catalogError,
@@ -176,6 +181,7 @@ export function App() {
     initPlugins,
     refreshCatalog,
     setStoreUrl,
+    submitFeedback,
     installPlugin,
     setPluginEnabled,
     uninstallPlugin,
@@ -183,6 +189,7 @@ export function App() {
     useShallow((s) => ({
       storeUrl: s.storeUrl,
       storeName: s.storeName,
+      announcements: s.announcements,
       catalog: s.catalog,
       catalogLoading: s.catalogLoading,
       catalogError: s.catalogError,
@@ -191,6 +198,7 @@ export function App() {
       initPlugins: s.init,
       refreshCatalog: s.refreshCatalog,
       setStoreUrl: s.setStoreUrl,
+      submitFeedback: s.submitFeedback,
       installPlugin: s.installPlugin,
       setPluginEnabled: s.setPluginEnabled,
       uninstallPlugin: s.uninstallPlugin,
@@ -363,6 +371,7 @@ export function App() {
 
   const [moduleSettingsWidgetId, setModuleSettingsWidgetId] = useState<WidgetId | null>(null);
   const [settingsPluginId, setSettingsPluginId] = useState<string | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   const handleToggleModuleManager = useCallback(() => {
     setModuleSettingsWidgetId(null);
@@ -431,6 +440,45 @@ export function App() {
     },
     [installPlugin, notify],
   );
+
+  const handleAnnouncementAction = useCallback(
+    (item: StoreAnnouncement) => {
+      const value = item.actionValue.trim();
+      if (!value || item.actionType === 'none') {
+        return;
+      }
+      if (item.actionType === 'copy') {
+        void systemBridge
+          .writeClipboardText(value)
+          .then(() => {
+            notify(`已复制：${value}`, 'success');
+          })
+          .catch((err) => {
+            notify(toBridgeError(err, '复制失败').message, 'error');
+          });
+        return;
+      }
+      if (item.actionType === 'url') {
+        void systemBridge.openExternalUrl(value).catch((err) => {
+          notify(toBridgeError(err, '打开链接失败').message, 'error');
+        });
+        return;
+      }
+      if (item.actionType === 'plugin') {
+        const existing = installedPlugins.find((p) => p.id === value && p.enabled);
+        if (existing) {
+          handleOpenPlugin(value);
+        } else {
+          void handleInstallPlugin(value);
+        }
+      }
+    },
+    [handleInstallPlugin, handleOpenPlugin, installedPlugins, notify],
+  );
+
+  const handleOpenFeedback = useCallback(() => {
+    setFeedbackOpen(true);
+  }, []);
 
   const handleTogglePluginEnabled = useCallback(
     async (pluginId: string, enabled: boolean) => {
@@ -746,6 +794,7 @@ export function App() {
                     pinnedDesktopWidgetIds={pinnedDesktopWidgetIds}
                     storeUrl={storeUrl}
                     storeName={storeName}
+                    announcements={announcements}
                     catalog={catalog}
                     catalogLoading={catalogLoading}
                     catalogError={catalogError}
@@ -757,6 +806,8 @@ export function App() {
                     onOpenModuleSettings={handleOpenModuleSettings}
                     onRefreshCatalog={() => void refreshCatalog()}
                     onSaveStoreUrl={handleSaveStoreUrl}
+                    onAnnouncementAction={handleAnnouncementAction}
+                    onOpenFeedback={handleOpenFeedback}
                     onInstallPlugin={handleInstallPlugin}
                     onTogglePluginEnabled={handleTogglePluginEnabled}
                     onTogglePluginHome={handleTogglePluginHome}
@@ -795,6 +846,7 @@ export function App() {
                   onClearBackground={clearBackground}
                   onChangeBgOpacity={setBgOpacity}
                   onAcquireDragLock={acquireDragLock}
+                  onOpenFeedback={handleOpenFeedback}
                   onNotify={notify}
                   onClose={handleCloseOverlay}
                 />
@@ -803,6 +855,18 @@ export function App() {
           </div>
         ) : null}
       </SidebarShell>
+      <Suspense fallback={null}>
+        <FeedbackModal
+          open={feedbackOpen}
+          storeUrl={storeUrl}
+          onAcquireDragLock={acquireDragLock}
+          onSubmit={submitFeedback}
+          onSuccess={() => {
+            notify('感谢你的反馈！已成功送达 DeskDock 服务端', 'success', 3200);
+          }}
+          onClose={() => setFeedbackOpen(false)}
+        />
+      </Suspense>
       <DragTransferOverlay />
     </>
   );
