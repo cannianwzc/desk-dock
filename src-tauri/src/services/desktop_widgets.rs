@@ -37,6 +37,7 @@ const MIN_WIDGET_W: u32 = 200;
 const MAX_WIDGET_W: u32 = 720;
 const MIN_WIDGET_H: u32 = 110;
 const MAX_WIDGET_H: u32 = 760;
+const COLLAPSED_WIDGET_H: u32 = 36;
 
 fn clamp_opacity(val: f64) -> f64 {
     if val.is_finite() {
@@ -50,19 +51,35 @@ fn compute_initial_physical_rect(state: &DesktopWidgetState, scale: f64) -> Wind
     let work = platform::get_primary_work_area();
     let work_w = work.right - work.left;
     let work_h = work.bottom - work.top;
+    let effective_logical_h = if state.collapsed {
+        COLLAPSED_WIDGET_H
+    } else {
+        state.height
+    };
     let phys_w = ((f64::from(state.width) * scale).round() as i32)
         .max(160)
         .min((work_w - 32).max(160));
-    let phys_h = ((f64::from(state.height) * scale).round() as i32)
-        .max(110)
-        .min((work_h - 32).max(110));
+    let min_phys_h = if state.collapsed { 32 } else { 110 };
+    let phys_h = ((f64::from(effective_logical_h) * scale).round() as i32)
+        .max(min_phys_h)
+        .min((work_h - 32).max(min_phys_h));
 
     let margin = (24.0 * scale).round() as i32;
     let step = (34.0 * scale).round() as i32;
     let idx = state.widget_id.stagger_index();
 
-    let default_x = work.right - phys_w - margin - idx * step;
-    let default_y = work.top + margin + idx * step;
+    let default_x = if state.widget_id.box_id().is_some() {
+        let col = idx % 2;
+        work.left + margin + col * (phys_w + (16.0 * scale).round() as i32)
+    } else {
+        work.right - phys_w - margin - idx * step
+    };
+    let default_y = if state.widget_id.box_id().is_some() {
+        let row = idx / 2;
+        work.top + margin + row * (phys_h + (16.0 * scale).round() as i32)
+    } else {
+        work.top + margin + idx * step
+    };
 
     let min_x = work.left;
     let max_x = (work.right - phys_w).max(min_x);
@@ -154,6 +171,13 @@ impl DesktopWidgetService {
                 result.push(st.clone());
             }
         }
+        let mut box_states: Vec<DesktopWidgetState> = guard
+            .values()
+            .filter(|st| st.widget_id.box_id().is_some())
+            .cloned()
+            .collect();
+        box_states.sort_by_key(|a| a.widget_id.id_string());
+        result.extend(box_states);
         let mut plugin_states: Vec<DesktopWidgetState> = guard
             .values()
             .filter(|st| st.widget_id.plugin_id().is_some())
@@ -269,10 +293,15 @@ impl DesktopWidgetService {
 
         let url_path = format!("index.html?widget={}", widget_id.id_string());
         let topmost = state.layer == WidgetLayer::Topmost;
+        let initial_logical_h = if state.collapsed {
+            COLLAPSED_WIDGET_H
+        } else {
+            state.height
+        };
 
         let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url_path.into()))
             .title(window_title)
-            .inner_size(f64::from(state.width), f64::from(state.height))
+            .inner_size(f64::from(state.width), f64::from(initial_logical_h))
             .decorations(false)
             .transparent(true)
             .shadow(false)
@@ -413,6 +442,196 @@ impl DesktopWidgetService {
         if removed {
             self.persist_and_emit(app);
         }
+    }
+
+    pub fn close_all_boxes(&self, app: &AppHandle) {
+        let mut box_labels = Vec::new();
+        let mut any_open = false;
+        {
+            let mut guard = lock_unpoisoned(&self.states, "widgets_close_all_boxes");
+            for entry in guard.values_mut() {
+                if entry.widget_id.box_id().is_some() {
+                    if entry.open {
+                        entry.open = false;
+                        any_open = true;
+                    }
+                    box_labels.push(entry.widget_id.window_label());
+                }
+            }
+        }
+        for label in box_labels {
+            if let Some(win) = app.get_webview_window(&label) {
+                let _ = win.close();
+                any_open = true;
+            }
+        }
+        for (label, win) in app.webview_windows() {
+            if label.starts_with("widget-box-") {
+                let _ = win.close();
+                any_open = true;
+            }
+        }
+        if any_open {
+            self.persist_and_emit(app);
+        }
+    }
+
+    pub fn remove_desktop_box(&self, app: &AppHandle, box_slug: &str) {
+        let widget_id = WidgetId::DesktopBox(box_slug.to_string());
+        let label = widget_id.window_label();
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.close();
+        }
+        let removed = {
+            let mut guard = lock_unpoisoned(&self.states, "widgets_remove_box");
+            guard.remove(&widget_id).is_some()
+        };
+        if removed {
+            self.persist_and_emit(app);
+        }
+    }
+
+    /// Opens multiple virtual desktop boxes arranged in a clean, non-overlapping grid on the
+    /// primary monitor work area. Existing user-dragged coordinates are preserved unless
+    /// `reset_layout` is true.
+    pub fn open_boxes_grid(
+        &self,
+        app: &AppHandle,
+        box_slugs: &[String],
+        requested_layer: Option<WidgetLayer>,
+        reset_layout: bool,
+        theme: DockTheme,
+    ) -> AppResult<Vec<DesktopWidgetState>> {
+        let valid_ids: Vec<WidgetId> = box_slugs
+            .iter()
+            .filter(|slug| crate::models::widget::is_valid_box_slug(slug))
+            .map(|slug| WidgetId::DesktopBox(slug.clone()))
+            .collect();
+        if valid_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let scale = app
+            .get_webview_window(platform::MAIN_WINDOW_LABEL)
+            .and_then(|w| w.scale_factor().ok())
+            .unwrap_or(1.0)
+            .max(0.5);
+        let work = platform::get_primary_work_area();
+        let work_w = (work.right - work.left).max(400);
+        let work_h = (work.bottom - work.top).max(300);
+
+        let margin = (24.0 * scale).round() as i32;
+        let gap = (16.0 * scale).round() as i32;
+        let (default_w, default_h) =
+            WidgetId::DesktopBox("apps".to_string()).default_logical_size();
+        let box_w =
+            ((f64::from(default_w) * scale).round() as i32).min((work_w - margin * 2).max(200));
+        let box_h =
+            ((f64::from(default_h) * scale).round() as i32).min((work_h - margin * 2).max(160));
+
+        let max_cols = ((work_w - margin * 2 + gap) / (box_w + gap)).clamp(1, 3);
+        let max_rows = ((work_h - margin * 2 + gap) / (box_h + gap)).clamp(1, 3);
+        let cols = if valid_ids.len() as i32 <= max_rows {
+            1
+        } else {
+            ((valid_ids.len() as i32 + max_rows - 1) / max_rows).clamp(1, max_cols)
+        };
+
+        {
+            let mut guard = lock_unpoisoned(&self.states, "widgets_boxes_grid_layout");
+            for (idx, widget_id) in valid_ids.iter().enumerate() {
+                let entry = guard
+                    .entry(widget_id.clone())
+                    .or_insert_with(|| DesktopWidgetState::default_for(widget_id.clone()));
+                if reset_layout || entry.x.is_none() || entry.y.is_none() {
+                    let i = idx as i32;
+                    let col = i / max_rows;
+                    let row = i % max_rows;
+                    let (gx, gy) = if col < cols {
+                        (
+                            work.left + margin + col * (box_w + gap),
+                            work.top + margin + row * (box_h + gap),
+                        )
+                    } else {
+                        let c = i % max_cols;
+                        let r = (i / max_cols) % max_rows;
+                        (
+                            work.left + margin + c * (box_w + gap),
+                            work.top + margin + r * (box_h + gap),
+                        )
+                    };
+                    entry.x = Some(gx.clamp(work.left, (work.right - box_w).max(work.left)));
+                    entry.y = Some(gy.clamp(work.top, (work.bottom - box_h).max(work.top)));
+                    if reset_layout {
+                        entry.width = default_w;
+                        entry.height = default_h;
+                        entry.collapsed = false;
+                    }
+                }
+            }
+        }
+
+        let mut opened = Vec::with_capacity(valid_ids.len());
+        for widget_id in valid_ids {
+            let st = self.open_widget(app, &widget_id, requested_layer, theme)?;
+            if reset_layout {
+                let label = widget_id.window_label();
+                if let Some(win) = app.get_webview_window(&label) {
+                    let win_scale = win.scale_factor().unwrap_or(scale).max(0.5);
+                    let rect = compute_initial_physical_rect(&st, win_scale);
+                    platform::set_window_bounds(&win, rect);
+                    platform::apply_widget_window_layer(&win, st.layer == WidgetLayer::Topmost);
+                }
+            }
+            opened.push(st);
+        }
+        Ok(opened)
+    }
+
+    pub fn set_collapsed(
+        &self,
+        app: &AppHandle,
+        widget_id: &WidgetId,
+        collapsed: bool,
+    ) -> DesktopWidgetState {
+        let updated = {
+            let mut guard = lock_unpoisoned(&self.states, "widgets_set_collapsed");
+            let entry = guard
+                .entry(widget_id.clone())
+                .or_insert_with(|| DesktopWidgetState::default_for(widget_id.clone()));
+            entry.collapsed = collapsed;
+            entry.clone()
+        };
+
+        let label = widget_id.window_label();
+        if let Some(win) = app.get_webview_window(&label) {
+            let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+            let current = platform::get_window_rect(&win)
+                .unwrap_or_else(|| compute_initial_physical_rect(&updated, scale));
+            let target_h = if collapsed {
+                (f64::from(COLLAPSED_WIDGET_H) * scale).round() as i32
+            } else {
+                (f64::from(updated.height) * scale).round() as i32
+            };
+            let work = platform::get_work_area_for_window(&win);
+            let clamped_h = target_h.clamp(32, (work.bottom - work.top - 16).max(36));
+            let max_y = (work.bottom - clamped_h).max(work.top);
+            let next_rect = WindowRect {
+                x: current.x,
+                y: current.y.clamp(work.top, max_y),
+                w: current.w,
+                h: clamped_h,
+            };
+            let win_clone = win.clone();
+            let topmost = updated.layer == WidgetLayer::Topmost;
+            let _ = app.run_on_main_thread(move || {
+                platform::set_window_bounds(&win_clone, next_rect);
+                platform::apply_widget_window_layer(&win_clone, topmost);
+            });
+        }
+
+        self.persist_and_emit(app);
+        updated
     }
 
     pub fn close_all_widgets(&self, app: &AppHandle) {
@@ -588,7 +807,9 @@ impl DesktopWidgetService {
                     entry.x = Some(final_rect.x);
                     entry.y = Some(final_rect.y);
                     entry.width = logical_w;
-                    entry.height = logical_h;
+                    if !entry.collapsed {
+                        entry.height = logical_h;
+                    }
                     entry.layer
                 } else {
                     WidgetLayer::Desktop
@@ -719,8 +940,10 @@ impl DesktopWidgetService {
                         entry.y = Some(rect.y);
                         entry.width = ((f64::from(rect.w) / scale).round() as u32)
                             .clamp(MIN_WIDGET_W, MAX_WIDGET_W);
-                        entry.height = ((f64::from(rect.h) / scale).round() as u32)
-                            .clamp(MIN_WIDGET_H, MAX_WIDGET_H);
+                        if !entry.collapsed {
+                            entry.height = ((f64::from(rect.h) / scale).round() as u32)
+                                .clamp(MIN_WIDGET_H, MAX_WIDGET_H);
+                        }
                     }
                 }
                 let _ = win.close();
@@ -870,7 +1093,18 @@ mod tests {
             "\"plugin:pomodoro\""
         );
 
+        let desktop_box: WidgetId =
+            serde_json::from_str("\"box:apps\"").expect("desktop box widget should parse");
+        assert_eq!(desktop_box.window_label(), "widget-box-apps");
+        assert_eq!(desktop_box.box_id(), Some("apps"));
+        assert_eq!(
+            serde_json::to_string(&desktop_box).expect("should serialize"),
+            "\"box:apps\""
+        );
+
         assert!(serde_json::from_str::<WidgetId>("\"../evil\"").is_err());
+        assert!(serde_json::from_str::<WidgetId>("\"box:../evil\"").is_err());
+        assert!(serde_json::from_str::<WidgetId>("\"box:Upper\"").is_err());
         assert!(serde_json::from_str::<WidgetId>("\"plugin:../evil\"").is_err());
         assert!(serde_json::from_str::<WidgetId>("\"plugin:Upper\"").is_err());
     }

@@ -2,6 +2,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 pub mod clipboard;
+pub mod desktop_organizer;
 pub mod dock;
 pub mod plugins;
 pub mod quick_action;

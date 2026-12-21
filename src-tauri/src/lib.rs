@@ -9,6 +9,7 @@ use crate::modules::{
 };
 use crate::platform::ForegroundWindowTracker;
 use crate::services::clipboard::ClipboardService;
+use crate::services::desktop_organizer::DesktopOrganizerService;
 use crate::services::desktop_widgets::DesktopWidgetService;
 use crate::services::dock::DockController;
 use crate::services::icon_extract::IconCache;
@@ -31,9 +32,11 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let foreground = ForegroundWindowTracker::default();
     let clipboard = ClipboardService::new(false, storage.base_dir(), foreground);
+    let desktop_organizer = DesktopOrganizerService::new();
 
     let registry = ModuleRegistry::new(vec![
         Arc::new(HomeModule) as Arc<dyn BackendModule>,
+        Arc::new(desktop_organizer.clone()) as Arc<dyn BackendModule>,
         Arc::new(ShelfModule) as Arc<dyn BackendModule>,
         Arc::new(clipboard.clone()) as Arc<dyn BackendModule>,
         Arc::new(QuickNotesModule) as Arc<dyn BackendModule>,
@@ -41,6 +44,26 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     ]);
 
     let mut dock_config = storage.load_dock_config()?;
+    if dock_config.config_version < 2 {
+        if !dock_config
+            .enabled_modules
+            .iter()
+            .any(|id| id == "desktop-organizer")
+        {
+            let insert_idx = dock_config
+                .enabled_modules
+                .iter()
+                .position(|id| id == "home")
+                .map_or(0, |idx| idx + 1);
+            dock_config
+                .enabled_modules
+                .insert(insert_idx, "desktop-organizer".to_string());
+        }
+        dock_config.config_version = 2;
+        if let Err(err) = storage.save_dock_config(&dock_config) {
+            tracing::warn!(error = %err, "Failed to persist migrated dock config v2");
+        }
+    }
     dock_config.enabled_modules = registry.normalize_enabled_ids(&dock_config.enabled_modules);
 
     let enabled_snapshot = dock_config.enabled_modules.clone();
@@ -52,6 +75,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(storage.clone());
     app.manage(IconCache::default());
     app.manage(clipboard);
+    app.manage(desktop_organizer);
     app.manage(registry.clone());
     app.manage(dock_controller.clone());
     app.manage(desktop_widgets.clone());
@@ -162,6 +186,7 @@ pub fn run() {
             commands::widgets::widget_close_all,
             commands::widgets::widget_set_layer,
             commands::widgets::widget_set_opacity,
+            commands::widgets::widget_set_collapsed,
             commands::widgets::widget_begin_drag,
             commands::widgets::widget_begin_resize,
             commands::widgets::widget_update_resize,
@@ -169,6 +194,13 @@ pub fn run() {
             commands::widgets::widget_persist_bounds,
             commands::widgets::widget_set_focusable,
             commands::widgets::widget_open_in_main,
+            commands::desktop_organizer::desktop_organizer_scan,
+            commands::desktop_organizer::desktop_icons_get_visible,
+            commands::desktop_organizer::desktop_icons_set_visible,
+            commands::desktop_organizer::desktop_icons_set_restore_on_exit,
+            commands::desktop_organizer::desktop_boxes_open_grid,
+            commands::desktop_organizer::desktop_boxes_close_all,
+            commands::desktop_organizer::desktop_box_remove,
             commands::plugins::store_get_config,
             commands::plugins::store_set_url,
             commands::plugins::store_fetch_catalog,

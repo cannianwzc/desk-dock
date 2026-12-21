@@ -1,6 +1,7 @@
 pub mod autostart;
 pub mod clipboard;
 pub mod clipboard_image;
+pub mod desktop_organizer;
 pub mod desktop_widgets;
 pub mod dock;
 pub mod file_meta;

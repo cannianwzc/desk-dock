@@ -80,6 +80,19 @@ pub async fn widget_set_opacity(
 }
 
 #[tauri::command]
+pub async fn widget_set_collapsed(
+    app: AppHandle,
+    widgets: State<'_, DesktopWidgetService>,
+    widget_id: WidgetId,
+    collapsed: bool,
+) -> AppResult<DesktopWidgetState> {
+    let widgets = widgets.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || widgets.set_collapsed(&app, &widget_id, collapsed))
+        .await
+        .map_err(|e| AppError::TaskJoin(e.to_string()))
+}
+
+#[tauri::command]
 pub fn widget_begin_drag(app: AppHandle, widget_id: WidgetId) {
     DesktopWidgetService::begin_drag(&app, &widget_id);
 }

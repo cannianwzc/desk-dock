@@ -33,6 +33,7 @@ pub enum ResizeDirection {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DockConfig {
+    pub config_version: u32,
     pub edge: DockEdge,
     pub theme: DockTheme,
     pub palette_id: String,
@@ -55,6 +56,7 @@ pub struct DockConfig {
 impl Default for DockConfig {
     fn default() -> Self {
         Self {
+            config_version: 2,
             edge: DockEdge::Right,
             theme: DockTheme::Dark,
             palette_id: "wine".to_string(),
@@ -73,6 +75,7 @@ impl Default for DockConfig {
             bg_opacity: 0.42,
             enabled_modules: vec![
                 "home".to_string(),
+                "desktop-organizer".to_string(),
                 "file-shelf".to_string(),
                 "clipboard-history".to_string(),
                 "quick-notes".to_string(),

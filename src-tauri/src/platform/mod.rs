@@ -481,6 +481,59 @@ pub fn apply_widget_window_appearance(
     false
 }
 
+/// Locates the `SHELLDLL_DefView` child window hosting Windows native desktop icons.
+/// Works on both Windows 11 24H2+ (under `Progman`) and Windows 10 / 11 <=23H2 (under `WorkerW`).
+#[cfg(windows)]
+pub fn find_desktop_defview() -> windows_sys::Win32::Foundation::HWND {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowExW, FindWindowW};
+
+    struct SearchCtx {
+        defview_cls: *const u16,
+        found: HWND,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam as *mut SearchCtx);
+        let def = FindWindowExW(
+            hwnd,
+            std::ptr::null_mut(),
+            ctx.defview_cls,
+            std::ptr::null(),
+        );
+        if !def.is_null() {
+            ctx.found = def;
+            return 0;
+        }
+        1
+    }
+
+    let progman_cls = to_wide_null("Progman");
+    let defview_cls = to_wide_null("SHELLDLL_DefView");
+
+    unsafe {
+        let progman = FindWindowW(progman_cls.as_ptr(), std::ptr::null());
+        if !progman.is_null() {
+            let def_in_progman = FindWindowExW(
+                progman,
+                std::ptr::null_mut(),
+                defview_cls.as_ptr(),
+                std::ptr::null(),
+            );
+            if !def_in_progman.is_null() {
+                return def_in_progman;
+            }
+        }
+
+        let mut ctx = SearchCtx {
+            defview_cls: defview_cls.as_ptr(),
+            found: std::ptr::null_mut(),
+        };
+        let _ = EnumWindows(Some(enum_proc), (&raw mut ctx) as LPARAM);
+        ctx.found
+    }
+}
+
 /// Locates the desktop shell host window containing `SHELLDLL_DefView`.
 /// Works on both Windows 11 24H2+ (where `SHELLDLL_DefView` is a child of `Progman`)
 /// and Windows 10 / 11 <=23H2 (where it sits under a top-level `WorkerW`).
@@ -536,6 +589,118 @@ pub fn find_desktop_shell_owner() -> windows_sys::Win32::Foundation::HWND {
         }
         progman
     }
+}
+
+/// Queries whether Windows native desktop icons (`SysListView32` inside `SHELLDLL_DefView`)
+/// are currently visible.
+#[cfg(windows)]
+pub fn is_desktop_icons_visible() -> Option<bool> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, IsWindowVisible};
+
+    let defview = find_desktop_defview();
+    if defview.is_null() {
+        return None;
+    }
+    let list_cls = to_wide_null("SysListView32");
+    unsafe {
+        let listview = FindWindowExW(
+            defview,
+            std::ptr::null_mut(),
+            list_cls.as_ptr(),
+            std::ptr::null(),
+        );
+        if listview.is_null() {
+            return None;
+        }
+        Some(IsWindowVisible(listview) != 0)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_desktop_icons_visible() -> Option<bool> {
+    Some(true)
+}
+
+/// Idempotently shows or hides Windows native desktop icons using the official Explorer
+/// `FCIDM_SHVIEW_TOGGLEDESKTOPICONS` (`0x7402`) command on `SHELLDLL_DefView`.
+#[cfg(windows)]
+pub fn set_desktop_icons_visible(visible: bool) -> Result<bool, String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_COMMAND};
+
+    const FCIDM_SHVIEW_TOGGLEDESKTOPICONS: usize = 0x7402;
+
+    let defview = find_desktop_defview();
+    if defview.is_null() {
+        return Err("未能定位到 Windows 桌面视图窗口".to_string());
+    }
+    let current =
+        is_desktop_icons_visible().ok_or_else(|| "未能读取原生桌面图标可见状态".to_string())?;
+    if current == visible {
+        return Ok(current);
+    }
+
+    unsafe {
+        let _ = SendMessageW(defview, WM_COMMAND, FCIDM_SHVIEW_TOGGLEDESKTOPICONS, 0);
+    }
+    Ok(is_desktop_icons_visible().unwrap_or(visible))
+}
+
+#[cfg(not(windows))]
+pub fn set_desktop_icons_visible(visible: bool) -> Result<bool, String> {
+    Ok(visible)
+}
+
+/// Resolves the active user Desktop folder and the Windows Public Desktop folder using
+/// `SHGetKnownFolderPath` so OneDrive-redirected or custom Desktop paths work accurately.
+#[cfg(windows)]
+pub fn get_known_desktop_paths() -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::path::PathBuf;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{
+        FOLDERID_Desktop, FOLDERID_PublicDesktop, SHGetKnownFolderPath,
+    };
+
+    fn query_folder(folder_id: &windows_sys::core::GUID) -> Option<PathBuf> {
+        let mut raw_ptr: *mut u16 = std::ptr::null_mut();
+        let hr =
+            unsafe { SHGetKnownFolderPath(folder_id, 0, std::ptr::null_mut(), &raw mut raw_ptr) };
+        if hr != 0 || raw_ptr.is_null() {
+            return None;
+        }
+        let path = unsafe {
+            let mut len = 0usize;
+            while *raw_ptr.add(len) != 0 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(raw_ptr, len);
+            let os = OsString::from_wide(slice);
+            CoTaskMemFree(raw_ptr.cast());
+            PathBuf::from(os)
+        };
+        path.is_dir().then_some(path)
+    }
+
+    let user = query_folder(&FOLDERID_Desktop).or_else(|| {
+        std::env::var_os("USERPROFILE")
+            .map(|p| PathBuf::from(p).join("Desktop"))
+            .filter(|p| p.is_dir())
+    });
+    let public = query_folder(&FOLDERID_PublicDesktop).or_else(|| {
+        std::env::var_os("PUBLIC")
+            .map(|p| PathBuf::from(p).join("Desktop"))
+            .filter(|p| p.is_dir())
+    });
+    (user, public)
+}
+
+#[cfg(not(windows))]
+pub fn get_known_desktop_paths() -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
+    let user = std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join("Desktop"))
+        .filter(|p| p.is_dir());
+    (user, None)
 }
 
 /// Returns true when `hwnd` is a Windows desktop shell container (`Progman` or `WorkerW`),
