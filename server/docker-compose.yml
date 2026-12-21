@@ -1,0 +1,17 @@
+services:
+  deskdock-hub:
+    build: .
+    container_name: deskdock-hub
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      STORE_NAME: "DeskDock 官方模块商店"
+      PUBLIC_URL: "https://deskdock.sixuw.cn"
+      ADMIN_TOKEN: "${ADMIN_TOKEN:-change-this-strong-password}"
+      FEEDBACK_WEBHOOK_URL: "${FEEDBACK_WEBHOOK_URL:-}"
+      DATA_DIR: "/app/data"
+    volumes:
+      - ./data:/app/data

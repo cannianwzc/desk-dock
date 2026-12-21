@@ -1,0 +1,14 @@
+{
+  "name": "deskdock-hub-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "DeskDock 轻量服务端：模块插件商店、固定轮播公告管理与意见反馈收集（零第三方依赖）",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env index.mjs",
+    "dev": "node --watch --env-file-if-exists=.env index.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
