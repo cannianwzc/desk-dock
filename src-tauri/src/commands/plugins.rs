@@ -4,7 +4,8 @@ use tauri::{AppHandle, State};
 
 use crate::error::{AppError, AppResult};
 use crate::models::plugin::{
-    InstalledPluginRecord, PluginHttpResponse, StoreCatalogResponse, StoreConfig,
+    FeedbackSubmitRequest, FeedbackSubmitResponse, InstalledPluginRecord, PluginHttpResponse,
+    StoreCatalogResponse, StoreConfig,
 };
 use crate::services::plugin_store::PluginStoreService;
 
@@ -33,6 +34,17 @@ pub async fn store_fetch_catalog(
 ) -> AppResult<StoreCatalogResponse> {
     let service = plugins.inner().clone();
     tauri::async_runtime::spawn_blocking(move || service.fetch_catalog())
+        .await
+        .map_err(|err| AppError::TaskJoin(err.to_string()))?
+}
+
+#[tauri::command]
+pub async fn store_submit_feedback(
+    plugins: State<'_, PluginStoreService>,
+    payload: FeedbackSubmitRequest,
+) -> AppResult<FeedbackSubmitResponse> {
+    let service = plugins.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.submit_feedback(&payload))
         .await
         .map_err(|err| AppError::TaskJoin(err.to_string()))?
 }

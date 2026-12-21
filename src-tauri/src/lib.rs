@@ -13,7 +13,9 @@ use crate::services::desktop_organizer::DesktopOrganizerService;
 use crate::services::desktop_widgets::DesktopWidgetService;
 use crate::services::dock::DockController;
 use crate::services::icon_extract::IconCache;
-use crate::services::plugin_store::{parse_plugin_request, PluginStoreService};
+use crate::services::plugin_store::{
+    parse_plugin_request, PluginProtocolRequest, PluginStoreService,
+};
 use crate::services::storage::StorageService;
 use crate::services::tray;
 
@@ -105,35 +107,61 @@ fn handle_plugin_protocol(
             .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
     };
 
-    let Some((plugin_id, token)) = parse_plugin_request(uri) else {
+    let Some(parsed) = parse_plugin_request(uri) else {
         return build_error(400, "Invalid plugin sandbox URL");
     };
     let Some(store) = app.try_state::<PluginStoreService>() else {
         return build_error(503, "Plugin store unavailable");
     };
 
-    match store.render_sandboxed_html(&plugin_id, &token) {
-        Ok(html_bytes) => {
-            tracing::info!(
-                plugin_id,
-                bytes = html_bytes.len(),
-                "Serving sandboxed plugin HTML"
-            );
-            tauri::http::Response::builder()
-            .status(200)
-            .header("Content-Type", "text/html; charset=utf-8")
-            .header("Cache-Control", "no-store")
-            .header(
-                "Content-Security-Policy",
-                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;",
-            )
-            .body(html_bytes)
-            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+    match parsed {
+        PluginProtocolRequest::EntryHtml { plugin_id, token } => {
+            match store.render_sandboxed_html(&plugin_id, &token) {
+                Ok(html_bytes) => {
+                    tracing::info!(
+                        plugin_id,
+                        bytes = html_bytes.len(),
+                        "Serving sandboxed plugin HTML"
+                    );
+                    let origin_prefix = format!("http://deskdock-plugin.localhost/{plugin_id}/");
+                    let csp = format!(
+                        "default-src 'none'; script-src 'unsafe-inline' {origin_prefix}; style-src 'unsafe-inline' {origin_prefix}; img-src {origin_prefix} data: blob:; font-src {origin_prefix} data:; media-src {origin_prefix} data: blob:; connect-src {origin_prefix};"
+                    );
+                    tauri::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", "text/html; charset=utf-8")
+                        .header("Cache-Control", "no-store")
+                        .header("Content-Security-Policy", csp)
+                        .body(html_bytes)
+                        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+                }
+                Err(err) => {
+                    tracing::warn!(plugin_id, error = ?err, "Blocked or missing plugin sandbox request");
+                    build_error(403, &err.user_message())
+                }
+            }
         }
-        Err(err) => {
-            tracing::warn!(plugin_id, error = ?err, "Blocked or missing plugin sandbox request");
-            build_error(403, &err.user_message())
-        }
+        PluginProtocolRequest::Asset {
+            plugin_id,
+            relative_path,
+        } => match store.render_sandboxed_asset(&plugin_id, &relative_path) {
+            Ok((bytes, content_type)) => tauri::http::Response::builder()
+                .status(200)
+                .header("Content-Type", content_type)
+                .header("Access-Control-Allow-Origin", "*")
+                .header("Cache-Control", "no-store")
+                .body(bytes)
+                .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
+            Err(err) => {
+                tracing::warn!(
+                    plugin_id,
+                    relative_path,
+                    error = ?err,
+                    "Blocked or missing plugin asset request"
+                );
+                build_error(404, &err.user_message())
+            }
+        },
     }
 }
 
@@ -210,6 +238,7 @@ pub fn run() {
             commands::plugins::store_get_config,
             commands::plugins::store_set_url,
             commands::plugins::store_fetch_catalog,
+            commands::plugins::store_submit_feedback,
             commands::plugins::plugin_list_installed,
             commands::plugins::plugin_install,
             commands::plugins::plugin_set_enabled,

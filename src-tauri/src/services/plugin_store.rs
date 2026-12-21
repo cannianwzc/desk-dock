@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -13,11 +14,12 @@ use crate::error::{AppError, AppResult};
 use crate::infra::fs_atomic::{write_bytes_atomic, WriteDurability};
 use crate::infra::sync::lock_unpoisoned;
 use crate::models::plugin::{
-    InstalledPluginRecord, PluginHttpResponse, PluginPackageResponse, StoreCatalogResponse,
-    StoreConfig,
+    FeedbackSubmitRequest, FeedbackSubmitResponse, InstalledPluginRecord, PluginHttpResponse,
+    PluginManifest, PluginPackageResponse, StoreCatalogResponse, StoreConfig,
 };
 use crate::models::widget::WidgetId;
 use crate::services::desktop_widgets::DesktopWidgetService;
+use crate::services::plugin_zip::{extract_plugin_zip, sanitize_plugin_relative_path};
 use crate::services::storage::StorageService;
 
 const STORE_CONFIG_FILE: &str = "store_config.json";
@@ -26,9 +28,10 @@ const PLUGINS_DIR: &str = "plugins";
 const PLUGINS_CHANGED_EVENT: &str = "plugins://changed";
 
 const MAX_CATALOG_BYTES: usize = 2 * 1024 * 1024;
-const MAX_PACKAGE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PACKAGE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PLUGIN_HTML_BYTES: usize = 1_500_000;
 const MAX_HTTP_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_FEEDBACK_RESPONSE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct PluginStoreService {
@@ -101,6 +104,51 @@ impl PluginStoreService {
         Ok(catalog)
     }
 
+    pub fn submit_feedback(
+        &self,
+        payload: &FeedbackSubmitRequest,
+    ) -> AppResult<FeedbackSubmitResponse> {
+        let body_json = build_feedback_payload(payload)?;
+        let config = self.get_config()?;
+        let endpoint = format!("{}/api/feedback", config.store_url);
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(5))
+            .timeout_read(Duration::from_secs(8))
+            .build();
+
+        let serialized = serde_json::to_string(&body_json)?;
+        let response = match agent
+            .post(&endpoint)
+            .set("Content-Type", "application/json")
+            .send_string(&serialized)
+        {
+            Ok(resp) => resp,
+            Err(ureq::Error::Status(code, resp)) => {
+                let err_body =
+                    read_limited_string(resp.into_reader(), 16 * 1024).unwrap_or_default();
+                if let Some(msg) = extract_server_error_message(&err_body) {
+                    return Err(AppError::Message(msg));
+                }
+                return Err(AppError::Message(format!(
+                    "提交反馈失败（HTTP 状态码 {code}）"
+                )));
+            }
+            Err(err) => {
+                return Err(AppError::Message(format!(
+                    "无法连接反馈服务（{}）：{}",
+                    config.store_url,
+                    summarize_ureq_error(&err)
+                )));
+            }
+        };
+
+        let raw = read_limited_string(response.into_reader(), MAX_FEEDBACK_RESPONSE_BYTES)?;
+        let result: FeedbackSubmitResponse = serde_json::from_str(&raw)
+            .map_err(|err| AppError::Validation(format!("反馈响应格式异常: {err}")))?;
+        tracing::info!(feedback_id = %result.id, "Submitted user feedback to DeskDock Hub");
+        Ok(result)
+    }
+
     pub fn install_plugin(
         &self,
         app: &AppHandle,
@@ -132,34 +180,8 @@ impl PluginStoreService {
         }
         validate_plugin_id(&pkg.manifest.id)?;
 
-        let html_bytes = pkg.entry_html.as_bytes();
-        if html_bytes.is_empty() || html_bytes.len() > MAX_PLUGIN_HTML_BYTES {
-            return Err(AppError::PayloadTooLarge(
-                "模块代码体积异常或超出 1.5MB 安全限制".to_string(),
-            ));
-        }
-
-        let actual_sha = sha256_hex(html_bytes);
-        let expected_sha = pkg.sha256.trim().to_ascii_lowercase();
-        if expected_sha.len() != 64 || actual_sha != expected_sha {
-            return Err(AppError::SecurityViolation(
-                "模块包 SHA-256 完整性校验未通过，已拒绝安装".to_string(),
-            ));
-        }
-
-        let plugin_dir = self.plugins_dir.join(plugin_id);
-        fs::create_dir_all(&plugin_dir)?;
-        let manifest_bytes = serde_json::to_vec_pretty(&pkg.manifest)?;
-        write_bytes_atomic(
-            &plugin_dir.join("manifest.json"),
-            &manifest_bytes,
-            WriteDurability::Sync,
-        )?;
-        write_bytes_atomic(
-            &plugin_dir.join("index.html"),
-            html_bytes,
-            WriteDurability::Sync,
-        )?;
+        let (actual_sha, installed_size_bytes) =
+            self.write_plugin_package_files(plugin_id, &pkg)?;
 
         let record = InstalledPluginRecord {
             id: plugin_id.to_string(),
@@ -167,7 +189,7 @@ impl PluginStoreService {
             enabled: true,
             installed_at: now_unix_ms(),
             sha256: actual_sha,
-            size_bytes: html_bytes.len() as u64,
+            size_bytes: installed_size_bytes,
             source_url: config.store_url,
         };
 
@@ -191,6 +213,100 @@ impl PluginStoreService {
             "Installed DeskDock store plugin"
         );
         Ok(record)
+    }
+
+    fn write_plugin_package_files(
+        &self,
+        plugin_id: &str,
+        pkg: &PluginPackageResponse,
+    ) -> AppResult<(String, u64)> {
+        let expected_sha = pkg.sha256.trim().to_ascii_lowercase();
+        let plugin_dir = self.plugins_dir.join(plugin_id);
+
+        if !pkg.zip_base64.is_empty() || pkg.format.eq_ignore_ascii_case("zip") {
+            let zip_bytes = base64::engine::general_purpose::STANDARD
+                .decode(pkg.zip_base64.trim())
+                .map_err(|err| AppError::Validation(format!("模块 ZIP 数据解码失败: {err}")))?;
+            if zip_bytes.is_empty() {
+                return Err(AppError::Validation("模块 ZIP 压缩包内容为空".to_string()));
+            }
+            let actual_sha = sha256_hex(&zip_bytes);
+            if expected_sha.len() != 64 || actual_sha != expected_sha {
+                return Err(AppError::SecurityViolation(
+                    "模块 ZIP 包 SHA-256 完整性校验未通过，已拒绝安装".to_string(),
+                ));
+            }
+
+            let extracted = extract_plugin_zip(&zip_bytes)?;
+            if !extracted.iter().any(|f| f.relative_path == "index.html") {
+                return Err(AppError::Validation(
+                    "模块 ZIP 包缺少根目录入口文件 index.html".to_string(),
+                ));
+            }
+            let manifest_file = extracted
+                .iter()
+                .find(|f| f.relative_path == "manifest.json")
+                .ok_or_else(|| {
+                    AppError::Validation("模块 ZIP 包缺少根目录 manifest.json".to_string())
+                })?;
+            let embedded_manifest: PluginManifest = serde_json::from_slice(&manifest_file.bytes)
+                .map_err(|err| {
+                    AppError::Validation(format!("ZIP 内 manifest.json 解析失败: {err}"))
+                })?;
+            if embedded_manifest.id != plugin_id {
+                return Err(AppError::SecurityViolation(
+                    "ZIP 包内 manifest.json 的 ID 与目标模块不一致".to_string(),
+                ));
+            }
+
+            if plugin_dir.exists() {
+                fs::remove_dir_all(&plugin_dir)?;
+            }
+            fs::create_dir_all(&plugin_dir)?;
+
+            for file in &extracted {
+                let target = plugin_dir.join(&file.relative_path);
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                write_bytes_atomic(&target, &file.bytes, WriteDurability::Sync)?;
+            }
+            let manifest_bytes = serde_json::to_vec_pretty(&pkg.manifest)?;
+            write_bytes_atomic(
+                &plugin_dir.join("manifest.json"),
+                &manifest_bytes,
+                WriteDurability::Sync,
+            )?;
+
+            return Ok((actual_sha, zip_bytes.len() as u64));
+        }
+
+        let html_bytes = pkg.entry_html.as_bytes();
+        if html_bytes.is_empty() || html_bytes.len() > MAX_PLUGIN_HTML_BYTES {
+            return Err(AppError::PayloadTooLarge(
+                "模块代码体积异常或超出 1.5MB 安全限制".to_string(),
+            ));
+        }
+        let actual_sha = sha256_hex(html_bytes);
+        if expected_sha.len() != 64 || actual_sha != expected_sha {
+            return Err(AppError::SecurityViolation(
+                "模块包 SHA-256 完整性校验未通过，已拒绝安装".to_string(),
+            ));
+        }
+
+        fs::create_dir_all(&plugin_dir)?;
+        let manifest_bytes = serde_json::to_vec_pretty(&pkg.manifest)?;
+        write_bytes_atomic(
+            &plugin_dir.join("manifest.json"),
+            &manifest_bytes,
+            WriteDurability::Sync,
+        )?;
+        write_bytes_atomic(
+            &plugin_dir.join("index.html"),
+            html_bytes,
+            WriteDurability::Sync,
+        )?;
+        Ok((actual_sha, html_bytes.len() as u64))
     }
 
     pub fn set_enabled(
@@ -287,6 +403,49 @@ impl PluginStoreService {
         Ok(inject_sdk_bridge(&html, token).into_bytes())
     }
 
+    pub fn render_sandboxed_asset(
+        &self,
+        plugin_id: &str,
+        relative_path: &str,
+    ) -> AppResult<(Vec<u8>, &'static str)> {
+        validate_plugin_id(plugin_id)?;
+        let Some(clean_rel) = sanitize_plugin_relative_path(relative_path)? else {
+            return Err(AppError::SecurityViolation(
+                "无效的插件资源路径".to_string(),
+            ));
+        };
+
+        let installed = self.list_installed()?;
+        let Some(record) = installed.into_iter().find(|item| item.id == plugin_id) else {
+            return Err(AppError::PathNotFound(format!("模块 {plugin_id} 未安装")));
+        };
+        if !record.enabled {
+            return Err(AppError::SecurityViolation(format!(
+                "模块「{}」已停用，运行时已隔离",
+                record.manifest.name
+            )));
+        }
+
+        let plugin_root = self.plugins_dir.join(plugin_id);
+        let asset_path = plugin_root.join(&clean_rel);
+        if !asset_path.is_file() {
+            return Err(AppError::PathNotFound(format!(
+                "模块资源不存在: {clean_rel}"
+            )));
+        }
+
+        let canonical_root = fs::canonicalize(&plugin_root)?;
+        let canonical_asset = fs::canonicalize(&asset_path)?;
+        if !canonical_asset.starts_with(&canonical_root) {
+            return Err(AppError::SecurityViolation(
+                "检测到越权插件资源读取，已拦截".to_string(),
+            ));
+        }
+
+        let bytes = fs::read(&canonical_asset)?;
+        Ok((bytes, mime_type_for_path(&clean_rel)))
+    }
+
     pub fn http_post_for_plugin(
         &self,
         plugin_id: &str,
@@ -376,23 +535,71 @@ impl PluginStoreService {
     }
 }
 
-pub fn parse_plugin_request(uri: &tauri::http::Uri) -> Option<(String, String)> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginProtocolRequest {
+    EntryHtml {
+        plugin_id: String,
+        token: String,
+    },
+    Asset {
+        plugin_id: String,
+        relative_path: String,
+    },
+}
+
+pub fn parse_plugin_request(uri: &tauri::http::Uri) -> Option<PluginProtocolRequest> {
     let segments: Vec<&str> = uri
         .path()
         .split('/')
         .filter(|seg| !seg.is_empty())
         .collect();
-    if segments.len() < 2 || segments[1] != "index.html" {
+    if segments.len() < 2 {
         return None;
     }
     let plugin_id = segments[0].to_string();
-    let token = uri.query().and_then(|q| {
-        q.split('&').find_map(|pair| {
-            let (k, v) = pair.split_once('=')?;
-            (k == "token" && !v.is_empty()).then(|| v.to_string())
-        })
-    })?;
-    Some((plugin_id, token))
+    let rel_path = segments[1..].join("/");
+    if rel_path == "index.html" {
+        let token = uri.query().and_then(|q| {
+            q.split('&').find_map(|pair| {
+                let (k, v) = pair.split_once('=')?;
+                (k == "token" && !v.is_empty()).then(|| v.to_string())
+            })
+        })?;
+        return Some(PluginProtocolRequest::EntryHtml { plugin_id, token });
+    }
+    Some(PluginProtocolRequest::Asset {
+        plugin_id,
+        relative_path: rel_path,
+    })
+}
+
+fn mime_type_for_path(path: &str) -> &'static str {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match ext.as_deref() {
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "application/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("ttf") => "font/ttf",
+        Some("otf") => "font/otf",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        Some("ogg") => "audio/ogg",
+        Some("wasm") => "application/wasm",
+        Some("txt") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
 }
 
 const SDK_BRIDGE_TEMPLATE: &str = r#"<script>
@@ -543,6 +750,45 @@ fn summarize_ureq_error(err: &ureq::Error) -> String {
     }
 }
 
+fn extract_server_error_message(body: &str) -> Option<String> {
+    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
+    let msg = parsed.get("error")?.as_str()?.trim();
+    (!msg.is_empty()).then(|| msg.to_string())
+}
+
+fn build_feedback_payload(payload: &FeedbackSubmitRequest) -> AppResult<serde_json::Value> {
+    let category = payload.category.trim();
+    if !matches!(category, "feature" | "bug" | "plugin" | "other") {
+        return Err(AppError::Validation("不支持的反馈分类".to_string()));
+    }
+
+    let content = payload.content.trim();
+    let content_len = content.chars().count();
+    if !(4..=1200).contains(&content_len) {
+        return Err(AppError::Validation(
+            "反馈内容长度需在 4～1200 字之间".to_string(),
+        ));
+    }
+
+    let contact = payload.contact.trim();
+    if contact.chars().count() > 120 {
+        return Err(AppError::Validation(
+            "联系方式长度不能超过 120 字".to_string(),
+        ));
+    }
+
+    let mut body = serde_json::json!({
+        "category": category,
+        "content": content,
+        "contact": contact,
+    });
+    if payload.include_env {
+        body["appVersion"] = serde_json::Value::String(env!("CARGO_PKG_VERSION").to_string());
+        body["platform"] = serde_json::Value::String(std::env::consts::OS.to_string());
+    }
+    Ok(body)
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(64);
@@ -672,9 +918,10 @@ fn _assert_path_is_used(_: &Path) {}
 #[cfg(test)]
 mod tests {
     use super::{
-        inject_sdk_bridge, normalize_store_url, sha256_hex, validate_plugin_http_url,
-        validate_plugin_id,
+        build_feedback_payload, inject_sdk_bridge, normalize_store_url, sha256_hex,
+        validate_plugin_http_url, validate_plugin_id,
     };
+    use crate::models::plugin::FeedbackSubmitRequest;
 
     #[test]
     fn validates_plugin_ids() {
@@ -728,5 +975,45 @@ mod tests {
         let injected = inject_sdk_bridge(html, "tok_123");
         assert!(injected.contains("const TOKEN = \"tok_123\""));
         assert!(injected.find("DeskDockPlugin").unwrap() < injected.find("</head>").unwrap());
+    }
+
+    #[test]
+    fn validates_feedback_payload_and_privacy_toggle() {
+        let with_env = build_feedback_payload(&FeedbackSubmitRequest {
+            category: "feature".to_string(),
+            content: "希望能增加自定义快捷键".to_string(),
+            contact: "qq:12345".to_string(),
+            include_env: true,
+        })
+        .unwrap();
+        assert_eq!(with_env["category"], "feature");
+        assert!(with_env.get("appVersion").is_some());
+        assert!(with_env.get("platform").is_some());
+
+        let without_env = build_feedback_payload(&FeedbackSubmitRequest {
+            category: "bug".to_string(),
+            content: "点击后窗口闪烁".to_string(),
+            contact: String::new(),
+            include_env: false,
+        })
+        .unwrap();
+        assert!(without_env.get("appVersion").is_none());
+        assert!(without_env.get("platform").is_none());
+
+        assert!(build_feedback_payload(&FeedbackSubmitRequest {
+            category: "feature".to_string(),
+            content: "太短".to_string(),
+            contact: String::new(),
+            include_env: false,
+        })
+        .is_err());
+
+        assert!(build_feedback_payload(&FeedbackSubmitRequest {
+            category: "unknown".to_string(),
+            content: "这是一条有效长度的反馈".to_string(),
+            contact: String::new(),
+            include_env: false,
+        })
+        .is_err());
     }
 }
